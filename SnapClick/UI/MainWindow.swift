@@ -159,6 +159,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable, Hashable {
     case general     = "general"
     case screenshot  = "screenshot"
     case recording   = "recording"
+    case audio       = "audio"
     case pinAndColor = "pinAndColor"
     case contextMenu = "contextMenu"
     case inputSource = "inputSource"
@@ -173,6 +174,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable, Hashable {
         case .general:     return "通用".localized
         case .screenshot:  return "截图与标注".localized
         case .recording:   return "屏幕录制".localized
+        case .audio:       return "音频".localized
         case .pinAndColor: return "贴图 & 取色".localized
         case .contextMenu: return "Finder 右键".localized
         case .inputSource: return "输入法".localized
@@ -187,6 +189,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable, Hashable {
         case .general:     return "gearshape"
         case .screenshot:  return "camera.viewfinder"
         case .recording:   return "record.circle"
+        case .audio:       return "speaker.wave.3"
         case .pinAndColor: return "pin.circle"
         case .contextMenu: return "folder.badge.gearshape"
         case .inputSource: return "textformat.abc"
@@ -475,6 +478,8 @@ private struct DetailView: View {
                             ScreenshotSettingsView()
                         case .recording:
                             RecordingSettingsView()
+                        case .audio:
+                            AudioSettingsView()
                         case .pinAndColor:
                             PinColorSettingsView()
                         case .contextMenu:
@@ -744,32 +749,98 @@ private struct GeneralSettingsView: View {
     }
 }
 
-private struct OtherSettingsView: View {
-    @ObservedObject private var settings = AppSettings.shared
+private struct AudioSettingsView: View {
     @ObservedObject private var audioController = SoftwareVolumeController.shared
-    @ObservedObject private var inputSourceController = InputSourceController.shared
     @State private var driverError: String?
+
+    private var amplification: Binding<Double> {
+        Binding(
+            get: { Double(audioController.amplificationLevel) },
+            set: { audioController.setAmplificationLevel(Float32($0)) }
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             DesignCard {
                 SoftwareVolumeRow(controller: audioController) {
-                    if audioController.isActive {
+                    if audioController.isEnabled {
                         audioController.disable()
                     } else {
                         audioController.install()
                     }
                     driverError = audioController.errorMessage
                 }
+                CardDivider()
+                VStack(spacing: 8) {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(DT.accent.opacity(0.12))
+                                .frame(width: 34, height: 34)
+                            Image(systemName: "speaker.wave.3.fill")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(DT.accent)
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("音量放大".localized)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.customPrimaryText)
+                            Text("50% 为原始音量，最高可放大至两倍".localized)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer()
+
+                        Text("\(Int((audioController.amplificationLevel * 100).rounded()))%")
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(DT.accent)
+                            .frame(width: 42, alignment: .trailing)
+                    }
+
+                    Slider(value: amplification, in: 0...1, step: 0.01)
+                        .tint(DT.accent)
+                }
+                .padding(.horizontal, DT.rowPadH)
+                .padding(.vertical, DT.rowPadV)
+            }
+        }
+        .onReceive(audioController.$state) { state in
+            if case let .failed(message) = state {
+                driverError = message
+            }
+        }
+        .alert(
+            "音频兼容输出操作失败".localized,
+            isPresented: Binding(
+                get: { driverError != nil },
+                set: { if !$0 { driverError = nil } }
+            )
+        ) {
+            Button("好".localized) { driverError = nil }
+        } message: {
+            Text(driverError ?? "")
+        }
+    }
+}
+
+private struct OtherSettingsView: View {
+    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var inputSourceController = InputSourceController.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            DesignCard {
                 if let inputMethod = inputSourceController.currentRestartableInputMethod {
-                    CardDivider()
                     InputMethodRestartRow(
                         inputMethod: inputMethod,
                         isRestarting: inputSourceController.isRestartingInputMethod,
                         action: inputSourceController.restartCurrentInputMethod
                     )
+                    CardDivider()
                 }
-                CardDivider()
                 ToggleRow(
                     title: "屏幕圆角".localized,
                     description: "在屏幕四角叠加圆角遮罩，壁纸和桌面实时生效".localized,
@@ -823,17 +894,6 @@ private struct OtherSettingsView: View {
                     isOn: $settings.finderDoubleShiftCopyNamesEnabled
                 )
             }
-        }
-        .alert(
-            "音频兼容输出操作失败".localized,
-            isPresented: Binding(
-                get: { driverError != nil },
-                set: { if !$0 { driverError = nil } }
-            )
-        ) {
-            Button("好".localized) { driverError = nil }
-        } message: {
-            Text(driverError ?? "")
         }
         .alert(
             "输入法重启失败".localized,
@@ -900,6 +960,23 @@ private struct SoftwareVolumeRow: View {
         }
     }
 
+    private var status: (text: String, color: Color) {
+        switch controller.state {
+        case .installing:
+            return ("正在安装音频驱动…", DT.warningOrange)
+        case .starting, .recovering:
+            return ("正在启用音量控制…", DT.warningOrange)
+        case .active:
+            return ("已启用", DT.successGreen)
+        case .disabled where controller.isEnabled:
+            return ("等待切回", DT.warningOrange)
+        case .failed:
+            return ("异常", .red)
+        case .notInstalled, .uninstalling, .disabled:
+            return ("未启用", DT.warningOrange)
+        }
+    }
+
     var body: some View {
         HStack(spacing: 14) {
             ZStack {
@@ -927,14 +1004,14 @@ private struct SoftwareVolumeRow: View {
 
             Spacer()
 
-            Text((controller.isActive ? "已启用" : "未启用").localized)
+            Text(status.text.localized)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(controller.isActive ? DT.successGreen : DT.warningOrange)
+                .foregroundStyle(status.color)
 
-            Button((controller.isActive ? "停用" : "启用").localized, action: action)
+            Button((controller.isEnabled ? "停用" : "启用").localized, action: action)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-                .tint(controller.isActive ? .red : DT.accent)
+                .tint(controller.isEnabled ? .red : DT.accent)
                 .disabled(isBusy || !controller.isSupported)
         }
         .padding(.horizontal, DT.rowPadH)

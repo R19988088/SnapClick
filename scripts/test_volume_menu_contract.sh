@@ -11,13 +11,14 @@ if rg -q 'VolumeMenuItemView|volumeItem\.view' "$menu"; then
     exit 1
 fi
 rg -q 'Slider\(value:' "$view"
+rg -q 'Slider\(value: volume, in: 0\.\.\.1\)' "$view"
 rg -q 'SoftwareVolumeController\.shared' "$view"
 rg -q 'speaker\.wave' "$view"
 rg -q 'controller\.setGain' "$view"
 
 rg -q 'SoftwareVolumeController\.shared' "$settings"
 rg -q '音频兼容输出' "$settings"
-rg -q 'controller\.isActive' "$settings"
+rg -q 'controller\.isEnabled' "$settings"
 rg -q '\.install\(\)' "$settings"
 rg -q '\.disable\(\)' "$settings"
 rg -q '"已启用"' "$settings"

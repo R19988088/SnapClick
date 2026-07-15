@@ -20,6 +20,7 @@ final class SoftwareVolumeController: ObservableObject {
     @Published private(set) var state: State = .disabled
     @Published private(set) var outputName = ""
     @Published private(set) var gain: Float32
+    @Published private(set) var amplificationLevel: Float32
     @Published private(set) var usesSoftwareGain = false
 
     var isSupported: Bool {
@@ -32,6 +33,7 @@ final class SoftwareVolumeController: ObservableObject {
     }
 
     var isActive: Bool { state == .active }
+    var isEnabled: Bool { defaults.bool(forKey: enabledKey) && isDriverInstalled }
 
     var errorMessage: String? {
         guard case let .failed(message) = state else { return nil }
@@ -48,6 +50,7 @@ final class SoftwareVolumeController: ObservableObject {
     private var isSyncingControl = false
     private let defaults = UserDefaults.standard
     private let gainKey = "softwareVolumeGain"
+    private let amplificationKey = "softwareVolumeAmplification"
     private let enabledKey = "softwareVolumeEnabled"
     private let physicalUIDKey = "softwareVolumePhysicalOutputUID"
     private var lastNonzeroGain: Float32
@@ -59,8 +62,11 @@ final class SoftwareVolumeController: ObservableObject {
 
     private init() {
         let savedGain = UserDefaults.standard.object(forKey: "softwareVolumeGain") as? NSNumber
+        let savedAmplification = UserDefaults.standard.object(forKey: "softwareVolumeAmplification") as? NSNumber
         let initialGain = min(max(savedGain?.floatValue ?? 1, 0), 1)
+        let initialAmplification = min(max(savedAmplification?.floatValue ?? 0.5, 0), 1)
         gain = initialGain
+        amplificationLevel = initialAmplification
         lastNonzeroGain = initialGain > 0 ? initialGain : 1
     }
 
@@ -112,7 +118,12 @@ final class SoftwareVolumeController: ObservableObject {
             state = .active
             print("软件音量已启用: \(outputName)")
         } catch {
+            let shouldRetryAutomaticRecovery =
+                defaults.bool(forKey: enabledKey) && isDriverInstalled
             restoreAndStop()
+            if shouldRetryAutomaticRecovery {
+                installDefaultOutputListener()
+            }
             state = .failed(error.localizedDescription)
             print("软件音量启用失败: \(error.localizedDescription)")
         }
@@ -154,7 +165,7 @@ final class SoftwareVolumeController: ObservableObject {
         self.gain = clamped
         if clamped > 0 { lastNonzeroGain = clamped }
         defaults.set(clamped, forKey: gainKey)
-        forwarder?.setGain(clamped)
+        updateForwarderGain()
         if !isSyncingControl,
            let control = try? SystemAudioDevice.controlOutputID() {
             isSyncingControl = true
@@ -162,6 +173,18 @@ final class SoftwareVolumeController: ObservableObject {
             try? SystemAudioDevice.setOutputMuted(clamped == 0, for: control)
             isSyncingControl = false
         }
+    }
+
+    func setAmplificationLevel(_ level: Float32) {
+        amplificationLevel = min(max(level, 0), 1)
+        defaults.set(amplificationLevel, forKey: amplificationKey)
+        updateForwarderGain()
+    }
+
+    private func updateForwarderGain() {
+        forwarder?.setGain(
+            effectiveOutputGain(volume: gain, amplificationLevel: amplificationLevel)
+        )
     }
 
     func handleMediaKey(_ keyType: Int32) -> Bool {
@@ -216,9 +239,7 @@ final class SoftwareVolumeController: ObservableObject {
                 self?.handleDeviceListChange()
             }
         }
-        defaultOutputListener = try? SystemAudioDevice.addDefaultOutputListener { [weak self] in
-            self?.restartForCurrentOutput()
-        }
+        installDefaultOutputListener()
         volumeListener = try? SystemAudioDevice.addOutputControlListener(
             deviceID: control,
             selector: kAudioDevicePropertyVolumeScalar
@@ -231,13 +252,33 @@ final class SoftwareVolumeController: ObservableObject {
         try? SystemAudioDevice.setOutputMuted(gain == 0, for: control)
     }
 
+    private func installDefaultOutputListener() {
+        defaultOutputListener = try? SystemAudioDevice.addDefaultOutputListener { [weak self] in
+            self?.restartForCurrentOutput()
+        }
+    }
+
     private func restartForCurrentOutput() {
-        guard state == .active, !isChangingDefaultOutput else { return }
+        guard !isChangingDefaultOutput else { return }
         guard #available(macOS 14.2, *) else { return }
         do {
-            let physical = try SystemAudioDevice.defaultOutputID()
-            guard physical != (try SystemAudioDevice.controlOutputID()) else { return }
-            try deactivateForSelectedOutput(physical)
+            let current = try SystemAudioDevice.defaultOutputID()
+            guard let control = try SystemAudioDevice.controlOutputID() else { return }
+            let canAutomaticallyResume: Bool
+            switch state {
+            case .disabled, .failed:
+                canAutomaticallyResume = true
+            default:
+                canAutomaticallyResume = false
+            }
+            if canAutomaticallyResume,
+               defaults.bool(forKey: enabledKey),
+               current == control {
+                install()
+                return
+            }
+            guard state == .active, current != control else { return }
+            try deactivateForSelectedOutput(current)
         } catch {
             isChangingDefaultOutput = false
             restoreAndStop()
@@ -246,7 +287,6 @@ final class SoftwareVolumeController: ObservableObject {
     }
 
     private func deactivateForSelectedOutput(_ physical: AudioDeviceID) throws {
-        defaultOutputListener = nil
         deviceListListener = nil
         volumeListener = nil
         muteListener = nil
@@ -254,7 +294,6 @@ final class SoftwareVolumeController: ObservableObject {
         forwarder = nil
         savedPhysicalOutput = physical
         defaults.set(try SystemAudioDevice.uid(for: physical), forKey: physicalUIDKey)
-        defaults.set(false, forKey: enabledKey)
         outputName = (try? SystemAudioDevice.name(for: physical)) ?? ""
         usesSoftwareGain = false
         state = .disabled
@@ -312,7 +351,6 @@ final class SoftwareVolumeController: ObservableObject {
         } catch {
             isChangingDefaultOutput = false
             restoreAndStop()
-            defaults.set(false, forKey: enabledKey)
             state = .failed(error.localizedDescription)
         }
     }
@@ -321,7 +359,9 @@ final class SoftwareVolumeController: ObservableObject {
     private func startForwarding(to physical: AudioDeviceID) throws {
         let replacement = NativeAudioTapForwarder()
         try replacement.start(physicalDevice: physical)
-        replacement.setGain(gain)
+        replacement.setGain(
+            effectiveOutputGain(volume: gain, amplificationLevel: amplificationLevel)
+        )
         forwarder = replacement
     }
 
@@ -558,7 +598,7 @@ private final class NativeAudioTapForwarder {
     }
 
     func setGain(_ gain: Float32) {
-        SCAudioRingBufferSetGain(ring, min(max(gain, 0), 1))
+        SCAudioRingBufferSetGain(ring, min(max(gain, 0), 2))
     }
 
     private func startCapture() throws {
@@ -663,7 +703,7 @@ private final class NativeAudioTapForwarder {
             readCount += SCAudioRingBufferRead(ring, samples, count)
             if gain != 1 {
                 for index in 0..<count {
-                    samples[index] *= gain
+                    samples[index] = limitedAudioSample(samples[index], gain: gain)
                 }
             }
         }

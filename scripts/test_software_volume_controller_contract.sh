@@ -39,12 +39,36 @@ rg -q 'SystemAudioDevice\.controlOutputID' "$controller"
 rg -q 'addOutputControlListener' "$controller"
 rg -q 'restorePhysicalOutput' "$controller"
 rg -q 'var isActive: Bool' "$controller"
+rg -q 'var isEnabled: Bool' "$controller"
+rg -q '@Published private\(set\) var amplificationLevel' "$controller"
+rg -q 'amplificationKey' "$controller"
+rg -q 'savedAmplification\?\.floatValue \?\? 0\.5' "$controller"
+rg -q 'func setAmplificationLevel' "$controller"
+rg -Uq '(?s)updateForwarderGain.*effectiveOutputGain\(volume: gain, amplificationLevel: amplificationLevel\)' "$controller"
+rg -Uq '(?s)func setGain\(_ gain: Float32\).*min\(max\(gain, 0\), 2\)' "$controller"
+rg -q 'limitedAudioSample\(samples\[index\], gain: gain\)' "$controller"
 rg -q 'retryLaunchEnablement' "$controller"
 rg -Uq '(?s)prepareForLaunch\(\).*Task.*retryLaunchEnablement' "$controller"
 rg -Uq '(?s)retryLaunchEnablement\(\).*for attempt in 0\.\.<.*Task\.sleep.*install\(\).*state == \.active' "$controller"
 rg -Uq '(?s)retryLaunchEnablement\(\).*defaults\.bool\(forKey: enabledKey\)' "$controller"
 rg -q 'deactivateForSelectedOutput' "$controller"
-rg -Uq '(?s)deactivateForSelectedOutput.*forwarder\?\.stop\(\).*defaults\.set\(false, forKey: enabledKey\).*state = \.disabled' "$controller"
+deactivate_body=$(sed -n '/private func deactivateForSelectedOutput/,/^    }/p' "$controller")
+if rg -q 'defaults\.set\(false, forKey: enabledKey\)' <<<"$deactivate_body"; then
+    echo "manual output selection must preserve automatic audio compatibility" >&2
+    exit 1
+fi
+if rg -q 'defaultOutputListener = nil' <<<"$deactivate_body"; then
+    echo "manual output selection must keep watching for the control output" >&2
+    exit 1
+fi
+rg -Uq '(?s)restartForCurrentOutput.*case \.disabled, \.failed.*current == control.*install\(\)' "$controller"
+rg -q 'installDefaultOutputListener' "$controller"
+rg -Uq '(?s)catch.*shouldRetryAutomaticRecovery.*restoreAndStop\(\).*shouldRetryAutomaticRecovery.*installDefaultOutputListener\(\).*state = \.failed' "$controller"
+false_writes=$(rg -c 'defaults\.set\(false, forKey: enabledKey\)' "$controller")
+if [[ "$false_writes" -ne 2 ]]; then
+    echo "only explicit disable and uninstall may turn off automatic audio compatibility" >&2
+    exit 1
+fi
 if rg -q 'setDefaultInput|defaultInputID|savedInputUID|restoreDefaultInput' "$controller"; then
     echo "software volume must never access the default input device"
     exit 1

@@ -353,8 +353,12 @@ public final class LanguageManager: ObservableObject {
             "软件音量操作失败": "Software Volume Failed",
             "音频兼容输出": "Audio Compatibility Output",
             "音频兼容输出操作失败": "Audio Compatibility Output Failed",
+            "音量放大": "Audio Boost",
+            "50% 为原始音量，最高可放大至两倍": "50% is the original level; boost up to 2x",
             "需要 macOS 14.2 或更高版本": "Requires macOS 14.2 or later",
             "未启用": "Disabled",
+            "等待切回": "Waiting to Switch Back",
+            "异常": "Error",
             "停用": "Disable",
             "启用": "Enable",
             "当前输入法": "Current Input Method",
@@ -583,6 +587,7 @@ public final class LanguageManager: ObservableObject {
 
             // 屏幕录制 - 新增
             "屏幕录制": "Screen Recording",
+            "音频": "Audio",
             "录制预览": "Recording Preview",
             "录制范围": "Recording Area",
             "选区录制": "Area Selection",
@@ -656,8 +661,12 @@ public final class LanguageManager: ObservableObject {
             "软件音量操作失败": "ソフトウェア音量の操作に失敗しました",
             "音频兼容输出": "オーディオ互換出力",
             "音频兼容输出操作失败": "オーディオ互換出力の操作に失敗しました",
+            "音量放大": "音量ブースト",
+            "50% 为原始音量，最高可放大至两倍": "50%が元の音量、最大2倍まで増幅",
             "需要 macOS 14.2 或更高版本": "macOS 14.2以降が必要です",
             "未启用": "無効",
+            "等待切回": "切り替え待ち",
+            "异常": "エラー",
             "停用": "無効にする",
             "启用": "有効にする",
             "当前输入法": "現在の入力ソース",
@@ -869,6 +878,7 @@ public final class LanguageManager: ObservableObject {
 
             // 画面録画 - 新增
             "屏幕录制": "画面録画",
+            "音频": "オーディオ",
             "录制预览": "録画プレビュー",
             "录制范围": "録画範囲",
             "选区录制": "範囲選択",
