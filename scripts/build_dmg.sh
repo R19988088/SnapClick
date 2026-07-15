@@ -60,6 +60,11 @@ if [ ! -d "$APP_PATH" ]; then
   echo "ERROR: app not found at $APP_PATH" >&2
   exit 1
 fi
+AUDIO_DRIVER="$APP_PATH/Contents/Resources/SnapClickAudio.driver/Contents/MacOS/SnapClickAudio"
+if [ ! -x "$AUDIO_DRIVER" ]; then
+  echo "ERROR: app is missing the bundled SnapClick audio driver: $AUDIO_DRIVER" >&2
+  exit 1
+fi
 echo "==> Using app: $APP_PATH"
 
 # 3. Prepare staging directory

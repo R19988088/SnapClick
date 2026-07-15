@@ -40,6 +40,7 @@ final class SoftwareVolumeController: ObservableObject {
 
     private var forwarder: NativeAudioTapForwarder?
     private var defaultOutputListener: AudioPropertyListenerToken?
+    private var deviceListListener: AudioPropertyListenerToken?
     private var volumeListener: AudioPropertyListenerToken?
     private var muteListener: AudioPropertyListenerToken?
     private var savedPhysicalOutput: AudioDeviceID?
@@ -50,6 +51,7 @@ final class SoftwareVolumeController: ObservableObject {
     private let enabledKey = "softwareVolumeEnabled"
     private let physicalUIDKey = "softwareVolumePhysicalOutputUID"
     private var lastNonzeroGain: Float32
+    private static let launchRetryDelays: [UInt64] = [0, 1, 2, 4, 8, 8]
     private static let installedDriverURL = URL(
         fileURLWithPath: "/Library/Audio/Plug-Ins/HAL/SnapClickAudio.driver",
         isDirectory: true
@@ -68,7 +70,25 @@ final class SoftwareVolumeController: ObservableObject {
             state = isDriverInstalled ? .disabled : .notInstalled
             return
         }
-        Task { install() }
+        Task { [weak self] in
+            await self?.retryLaunchEnablement()
+        }
+    }
+
+    private func retryLaunchEnablement() async {
+        for attempt in 0..<Self.launchRetryDelays.count {
+            guard defaults.bool(forKey: enabledKey), isSupported, isDriverInstalled else { return }
+            if attempt > 0 {
+                state = .recovering
+                try? await Task.sleep(
+                    nanoseconds: Self.launchRetryDelays[attempt] * 1_000_000_000
+                )
+                guard !Task.isCancelled else { return }
+            }
+            state = .disabled
+            install()
+            if state == .active { return }
+        }
     }
 
     func installAndEnable() {
@@ -76,7 +96,7 @@ final class SoftwareVolumeController: ObservableObject {
     }
 
     func install() {
-        guard state != .installing, state != .starting, state != .active else { return }
+        guard state != .installing, state != .starting, state != .active, state != .recovering else { return }
         guard #available(macOS 14.2, *) else {
             state = .failed("Software volume requires macOS 14.2 or later")
             return
@@ -119,6 +139,7 @@ final class SoftwareVolumeController: ObservableObject {
 
     func restoreAndStop() {
         defaultOutputListener = nil
+        deviceListListener = nil
         volumeListener = nil
         muteListener = nil
         restorePhysicalOutput()
@@ -163,27 +184,25 @@ final class SoftwareVolumeController: ObservableObject {
     }
 
     @available(macOS 14.2, *)
-    private func start() throws {
+    private func start(physicalDevice requestedPhysical: AudioDeviceID? = nil) throws {
         guard let control = try waitForControlOutput() else {
             throw SoftwareVolumeError.controlDeviceUnavailable
         }
-        let current = try SystemAudioDevice.defaultOutputID()
         let physical: AudioDeviceID
-        if current == control {
+        if let requestedPhysical {
+            physical = requestedPhysical
+        } else if try SystemAudioDevice.defaultOutputID() == control {
             guard let restored = try savedPhysicalDevice() else {
                 throw SoftwareVolumeError.noPhysicalOutput
             }
             physical = restored
         } else {
-            physical = current
+            physical = try SystemAudioDevice.defaultOutputID()
         }
         savedPhysicalOutput = physical
         defaults.set(try SystemAudioDevice.uid(for: physical), forKey: physicalUIDKey)
         usesSoftwareGain = true
-        let forwarder = NativeAudioTapForwarder()
-        try forwarder.start(physicalDevice: physical)
-        forwarder.setGain(gain)
-        self.forwarder = forwarder
+        try startForwarding(to: physical)
         outputName = (try? SystemAudioDevice.name(for: physical)) ?? ""
         installListeners(control: control)
         isChangingDefaultOutput = true
@@ -192,6 +211,11 @@ final class SoftwareVolumeController: ObservableObject {
     }
 
     private func installListeners(control: AudioDeviceID) {
+        if deviceListListener == nil {
+            deviceListListener = try? SystemAudioDevice.addDeviceListListener { [weak self] in
+                self?.handleDeviceListChange()
+            }
+        }
         defaultOutputListener = try? SystemAudioDevice.addDefaultOutputListener { [weak self] in
             self?.restartForCurrentOutput()
         }
@@ -223,6 +247,7 @@ final class SoftwareVolumeController: ObservableObject {
 
     private func deactivateForSelectedOutput(_ physical: AudioDeviceID) throws {
         defaultOutputListener = nil
+        deviceListListener = nil
         volumeListener = nil
         muteListener = nil
         forwarder?.stop()
@@ -233,6 +258,79 @@ final class SoftwareVolumeController: ObservableObject {
         outputName = (try? SystemAudioDevice.name(for: physical)) ?? ""
         usesSoftwareGain = false
         state = .disabled
+    }
+
+    private func handleDeviceListChange() {
+        guard defaults.bool(forKey: enabledKey),
+              state == .active || state == .recovering,
+              let uid = defaults.string(forKey: physicalUIDKey) else { return }
+        let physical = try? SystemAudioDevice.deviceID(uid: uid)
+        switch (state, physical ?? nil) {
+        case (.active, nil):
+            beginPhysicalOutputRecovery()
+        case let (.recovering, .some(device)):
+            resumeRecoveredPhysicalOutput(device)
+        default:
+            break
+        }
+    }
+
+    private func beginPhysicalOutputRecovery() {
+        guard defaults.bool(forKey: enabledKey), state == .active else { return }
+        state = .recovering
+        defaultOutputListener = nil
+        volumeListener = nil
+        muteListener = nil
+        forwarder?.stop()
+        forwarder = nil
+        savedPhysicalOutput = nil
+        usesSoftwareGain = false
+
+        guard let fallback = try? fallbackPhysicalOutput() else { return }
+        isChangingDefaultOutput = true
+        try? SystemAudioDevice.setDefaultOutput(fallback)
+        isChangingDefaultOutput = false
+        outputName = (try? SystemAudioDevice.name(for: fallback)) ?? ""
+    }
+
+    private func resumeRecoveredPhysicalOutput(_ physical: AudioDeviceID) {
+        guard #available(macOS 14.2, *), state == .recovering else { return }
+        state = .starting
+        do {
+            guard let control = try waitForControlOutput() else {
+                throw SoftwareVolumeError.controlDeviceUnavailable
+            }
+            savedPhysicalOutput = physical
+            try startForwarding(to: physical)
+            usesSoftwareGain = true
+            outputName = (try? SystemAudioDevice.name(for: physical)) ?? ""
+            installListeners(control: control)
+            isChangingDefaultOutput = true
+            try SystemAudioDevice.setDefaultOutput(control)
+            isChangingDefaultOutput = false
+            state = .active
+        } catch {
+            isChangingDefaultOutput = false
+            restoreAndStop()
+            defaults.set(false, forKey: enabledKey)
+            state = .failed(error.localizedDescription)
+        }
+    }
+
+    @available(macOS 14.2, *)
+    private func startForwarding(to physical: AudioDeviceID) throws {
+        let replacement = NativeAudioTapForwarder()
+        try replacement.start(physicalDevice: physical)
+        replacement.setGain(gain)
+        forwarder = replacement
+    }
+
+    private func fallbackPhysicalOutput() throws -> AudioDeviceID {
+        let outputs = try SystemAudioDevice.physicalOutputDeviceIDs()
+        guard let fallback = try outputs.first(where: SystemAudioDevice.isBuiltInOutput) ?? outputs.first else {
+            throw SoftwareVolumeError.noPhysicalOutput
+        }
+        return fallback
     }
 
     private func syncFromControl(_ control: AudioDeviceID) {

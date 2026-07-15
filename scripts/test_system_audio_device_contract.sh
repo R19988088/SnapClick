@@ -30,7 +30,7 @@ rg -q 'kAudioHardwarePropertyDevices' "$source_file"
 rg -q 'kAudioDevicePropertyDeviceUID' "$source_file"
 rg -q 'kAudioHardwarePropertyTranslateUIDToDevice' "$source_file"
 rg -q 'static func deviceID\(uid: String\)' "$source_file"
-rg -Uq 'static func controlOutputID\(\).*deviceID\(uid: controlDeviceUID\)' "$source_file"
+rg -Uq '(?s)static func controlOutputID\(\).*?deviceID\(uid: controlDeviceUID\)' "$source_file"
 if rg -q 'unsafeBitCast\(0, to: T\.self\)' "$source_file"; then
     echo "scalar properties must not initialize generic values with unsafeBitCast" >&2
     exit 1

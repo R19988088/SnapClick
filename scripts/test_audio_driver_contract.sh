@@ -10,6 +10,7 @@ plist="SnapClickAudioDriver/Info.plist"
 test -f "$driver"
 test -f "$plist"
 test -x scripts/build_audio_driver.sh
+test -x scripts/build_dmg.sh
 test -d ThirdParty/libASPL
 rg -q 'com\.snapclick\.audio\.control' "$driver"
 rg -q 'Direction = aspl::Direction::Output' "$driver"
@@ -26,6 +27,7 @@ rg -q 'kAudioAggregateDeviceTapListKey' "$controller"
 rg -q 'AudioDeviceCreateIOProcIDWithBlock' "$controller"
 rg -q 'Build SnapClick Audio Driver' "$project"
 rg -q 'SnapClickAudio\.driver' "$project"
+rg -q 'Contents/Resources/SnapClickAudio\.driver/Contents/MacOS/SnapClickAudio' scripts/build_dmg.sh
 rg -q '/Library/Audio/Plug-Ins/HAL/SnapClickAudio\.driver' "$controller"
 rg -q 'com\.snapclick\.audio\.driver' "$controller"
 

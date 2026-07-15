@@ -39,15 +39,23 @@ rg -q 'SystemAudioDevice\.controlOutputID' "$controller"
 rg -q 'addOutputControlListener' "$controller"
 rg -q 'restorePhysicalOutput' "$controller"
 rg -q 'var isActive: Bool' "$controller"
+rg -q 'retryLaunchEnablement' "$controller"
+rg -Uq '(?s)prepareForLaunch\(\).*Task.*retryLaunchEnablement' "$controller"
+rg -Uq '(?s)retryLaunchEnablement\(\).*for attempt in 0\.\.<.*Task\.sleep.*install\(\).*state == \.active' "$controller"
+rg -Uq '(?s)retryLaunchEnablement\(\).*defaults\.bool\(forKey: enabledKey\)' "$controller"
 rg -q 'deactivateForSelectedOutput' "$controller"
 rg -Uq '(?s)deactivateForSelectedOutput.*forwarder\?\.stop\(\).*defaults\.set\(false, forKey: enabledKey\).*state = \.disabled' "$controller"
 if rg -q 'setDefaultInput|defaultInputID|savedInputUID|restoreDefaultInput' "$controller"; then
     echo "software volume must never access the default input device"
     exit 1
 fi
-if rg -q 'deviceListListener|addDeviceListListener' "$controller"; then
-    echo "software volume must not observe its own aggregate-device list changes"
-    exit 1
-fi
+rg -q 'deviceListListener' "$controller"
+rg -q 'SystemAudioDevice\.addDeviceListListener' "$controller"
+rg -q 'handleDeviceListChange' "$controller"
+rg -q 'beginPhysicalOutputRecovery' "$controller"
+rg -q 'resumeRecoveredPhysicalOutput' "$controller"
+rg -Uq '(?s)beginPhysicalOutputRecovery.*state = \.recovering.*forwarder\?\.stop\(\).*SystemAudioDevice\.setDefaultOutput' "$controller"
+rg -Uq '(?s)resumeRecoveredPhysicalOutput.*startForwarding.*SystemAudioDevice\.setDefaultOutput\(control\).*state = \.active' "$controller"
+rg -Uq '(?s)beginPhysicalOutputRecovery.*defaults\.bool\(forKey: enabledKey\)' "$controller"
 
 echo "software volume controller contract passed"
