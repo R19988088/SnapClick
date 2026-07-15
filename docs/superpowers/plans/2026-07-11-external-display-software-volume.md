@@ -4,7 +4,7 @@
 
 **目标：** 在 SnapClick 状态栏菜单加入一条总音量滑条，通过自有虚拟音频设备控制固定音量的 HDMI、DisplayPort 和 USB 输出。
 
-**架构：** 当前签名环境没有 DriverKit provisioning profile，因此执行已批准设计中的 HAL 回退路径。最小 `AudioServerPlugIn` 提供双声道虚拟输出及回读输入，App 内 CoreAudio HAL 转发器把音频送往启用前的物理默认输出并应用 0...1 增益；菜单行只绑定控制器状态。
+**架构：** 当前签名环境没有 DriverKit provisioning profile，因此执行已批准设计中的 HAL 回退路径。最小 `AudioServerPlugIn` 使用固定版本、MIT 许可的 libASPL 源码处理 HAL ABI，SnapClick 只实现双声道虚拟输出、回读环形缓冲和 App 内转发；菜单行只绑定控制器状态。
 
 **技术栈：** Swift 5.9、AppKit、CoreAudio、AudioToolbox、C++17、AudioServerPlugIn、管理员安装、Xcode 15+
 
@@ -17,6 +17,7 @@
 - `SnapClick/Core/SoftwareVolumeController.swift`：安装、默认设备切换、转发和恢复。
 - `SnapClick/UI/VolumeMenuItemView.swift`：状态菜单的一条横向音量控件。
 - `SnapClickAudioDriver/Driver.cpp`、`Info.plist`：双声道虚拟输出和回读 HAL 插件。
+- `ThirdParty/libASPL`：固定到上游 `633e0f70203edd87d320fc5a3cae901e1363aac5` 的 MIT 许可 HAL ABI 源码；静态编入驱动，无运行时依赖。
 - `scripts/test_*volume*`、`scripts/test_audio_driver_contract.sh`：可执行策略及源契约测试。
 - `SnapClick.xcodeproj/project.pbxproj`、`.github/workflows/build.yml`：驱动 target、内嵌、签名和验证。
 
