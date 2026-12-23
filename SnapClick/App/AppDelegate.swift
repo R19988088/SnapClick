@@ -859,6 +859,12 @@ private final class FinderDockPreviewController {
         let expiresAt: Date
     }
 
+    private struct PendingDockClick {
+        let app: DockApp
+        let previews: [DockWindowPreview]?
+        let generation: UInt64
+    }
+
     private struct ThumbnailCacheEntry {
         let image: NSImage
         let size: CGSize
@@ -883,7 +889,12 @@ private final class FinderDockPreviewController {
     private var currentDockApp: DockApp?
     private var isHidingPreview = false
     private var isDockContextMenuTracking = false
-    private var pendingDockClick: (app: DockApp, previews: [DockWindowPreview])?
+    private var pendingDockClick: PendingDockClick?
+    private var dockClickGeneration: UInt64 = 0
+    private var dockHoverSequence: UInt64 = 0
+    private var dockLookupGeneration: UInt64 = 0
+    private var dockLookupInFlight = false
+    private var pendingDockLookup: (axPoint: CGPoint, appKitPoint: CGPoint, sequence: UInt64)?
     private var pendingMouseMovePoint: CGPoint?
     private var isMouseMoveScheduled = false
     private var mouseMoveGeneration = 0
@@ -892,6 +903,10 @@ private final class FinderDockPreviewController {
     private let windowEnumerationQueue = DispatchQueue(
         label: "com.snapclick.dock-window-enumeration",
         qos: .userInitiated
+    )
+    private let dockHitTestQueue = DispatchQueue(
+        label: "com.snapclick.dock-ax-hit-test",
+        qos: .userInteractive
     )
     private var previewLoadGeneration = 0
     private var cachedPreviewsByPID: [pid_t: CachedWindowPreviews] = [:]
@@ -997,6 +1012,11 @@ private final class FinderDockPreviewController {
         eventTap = nil
         runLoopSource = nil
         pendingDockClick = nil
+        dockClickGeneration &+= 1
+        dockHoverSequence &+= 1
+        dockLookupGeneration &+= 1
+        dockLookupInFlight = false
+        pendingDockLookup = nil
         isDockContextMenuTracking = false
         clearPendingMouseMove()
         thumbnailTask?.cancel()
@@ -1136,6 +1156,9 @@ private final class FinderDockPreviewController {
     private func handleMouseMoved(axPoint: CGPoint) {
         guard !isDockContextMenuTracking else { return }
         guard !isHidingPreview else { return }
+        dockHoverSequence &+= 1
+        let sequence = dockHoverSequence
+        pendingDockLookup = nil
         let appKitPoint = appKitPoint(fromAXPoint: axPoint)
         if !dockProximityContains(appKitPoint) {
             if let currentDockApp,
@@ -1152,7 +1175,41 @@ private final class FinderDockPreviewController {
         if let currentDockApp, currentDockApp.bounds.contains(appKitPoint) {
             return
         }
-        if let dockApp = dockApp(atAXPoint: axPoint) {
+        scheduleDockHoverLookup(axPoint: axPoint, appKitPoint: appKitPoint, sequence: sequence)
+    }
+
+    // Dock AX hit-testing can stall when the Dock or an app is slow. Run it
+    // off the main run loop and coalesce to the latest hover point so the
+    // CGEventTap callback and AppKit run loop never wait on Accessibility.
+    private func scheduleDockHoverLookup(axPoint: CGPoint, appKitPoint: CGPoint, sequence: UInt64) {
+        pendingDockLookup = (axPoint, appKitPoint, sequence)
+        startNextDockHoverLookupIfNeeded()
+    }
+
+    private func startNextDockHoverLookupIfNeeded() {
+        guard !dockLookupInFlight, let lookup = pendingDockLookup else { return }
+        pendingDockLookup = nil
+        dockLookupInFlight = true
+        dockLookupGeneration &+= 1
+        let lookupGeneration = dockLookupGeneration
+        dockHitTestQueue.async { [weak self] in
+            guard let self else { return }
+            let dockApp = self.dockApp(atAXPoint: lookup.axPoint)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.dockLookupGeneration == lookupGeneration else { return }
+                self.dockLookupInFlight = false
+                if lookup.sequence == self.dockHoverSequence {
+                    self.applyDockHoverResult(dockApp, appKitPoint: lookup.appKitPoint)
+                }
+                self.startNextDockHoverLookupIfNeeded()
+            }
+        }
+    }
+
+    private func applyDockHoverResult(_ dockApp: DockApp?, appKitPoint: CGPoint) {
+        guard !isDockContextMenuTracking else { return }
+        guard !isHidingPreview else { return }
+        if let dockApp {
             if let currentDockApp,
                currentDockApp.app.processIdentifier != dockApp.app.processIdentifier {
                 guard dockTargetCoreContains(appKitPoint, bounds: dockApp.bounds, axis: dockLayoutAxis()) else {
@@ -1163,23 +1220,23 @@ private final class FinderDockPreviewController {
                 showPreview(for: dockApp)
                 return
             }
-
             if currentDockApp == nil {
                 currentDockApp = dockApp
                 lastRefresh = Date()
                 showPreview(for: dockApp)
                 return
             }
-
             return
-        } else if let currentDockApp,
-                  dockRetentionContains(appKitPoint, bounds: currentDockApp.bounds, axis: dockLayoutAxis()) {
-            return
-        } else if currentDockApp != nil, previewPanel?.frame.insetBy(dx: -10, dy: -10).contains(appKitPoint) == true {
-            return
-        } else {
-            hidePreview()
         }
+        if let currentDockApp,
+           dockRetentionContains(appKitPoint, bounds: currentDockApp.bounds, axis: dockLayoutAxis()) {
+            return
+        }
+        if currentDockApp != nil,
+           previewPanel?.frame.insetBy(dx: -10, dy: -10).contains(appKitPoint) == true {
+            return
+        }
+        hidePreview()
     }
 
     private func handleDockMouseDown(axPoint: CGPoint) -> Bool {
@@ -1188,18 +1245,20 @@ private final class FinderDockPreviewController {
         if let panel = previewPanel, panel.isVisible, panel.frame.contains(appKitPoint) {
             return false
         }
-        // Avoid an accessibility hit-test on the Dock for every mouse-down in
-        // other apps. AXUIElementCopyElementAtPosition can block the event tap
-        // callback for tens of milliseconds when the window under the pointer
-        // is slow or does not expose accessibility, stalling pen/mouse drags.
         guard dockClickStripContains(appKitPoint) else { return false }
-        let cachedDockApp = currentDockApp.flatMap { currentDockApp in
-            currentDockApp.bounds.contains(appKitPoint) ? currentDockApp : nil
-        }
-        guard let dockApp = cachedDockApp ?? dockApp(atAXPoint: axPoint) else { return false }
-        let previews = copyWindows(for: dockApp.app)
-        guard !previews.isEmpty else { return false }
-        pendingDockClick = (dockApp, previews)
+        // Keep the global CGEventTap callback free of Accessibility calls.
+        // Use only the hover cache here; any uncached window query runs later
+        // on a background queue when the click completes.
+        guard let dockApp = currentDockApp,
+              dockApp.bounds.contains(appKitPoint) else { return false }
+        let previews = cachedPreviews(for: dockApp.app)
+        if let previews, previews.isEmpty { return false }
+        dockClickGeneration &+= 1
+        pendingDockClick = PendingDockClick(
+            app: dockApp,
+            previews: previews,
+            generation: dockClickGeneration
+        )
         return true
     }
 
@@ -1209,28 +1268,61 @@ private final class FinderDockPreviewController {
         guard pendingDockClick.app.bounds.contains(appKitPoint(fromAXPoint: axPoint)) else { return true }
         let click = pendingDockClick
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            if click.previews.count == 1 {
-                self.activate(click.previews[0])
-            } else {
-                self.currentDockApp = click.app
-                self.presentPreview(click.previews, for: click.app)
-            }
+            self?.completeDockClick(click)
         }
         return true
     }
 
-    private func handleDockRightMouseDown(axPoint: CGPoint) {
-        let appKitPoint = appKitPoint(fromAXPoint: axPoint)
-        let cachedDockApp = currentDockApp.flatMap { currentDockApp in
-            currentDockApp.bounds.contains(appKitPoint) ? currentDockApp : nil
-        }
-        guard let targetDockApp = cachedDockApp ?? dockApp(atAXPoint: axPoint) else {
-            isDockContextMenuTracking = false
+    private func completeDockClick(_ click: PendingDockClick) {
+        guard click.generation == dockClickGeneration else { return }
+        if let previews = click.previews, !previews.isEmpty {
+            finishDockClick(click, previews: previews)
             return
         }
-        isDockContextMenuTracking = true
-        hidePreview(toward: targetDockApp.bounds)
+        if let cached = cachedPreviews(for: click.app.app), !cached.isEmpty {
+            finishDockClick(click, previews: cached)
+            return
+        }
+        windowEnumerationQueue.async { [weak self] in
+            guard let self else { return }
+            let previews = self.copyWindows(for: click.app.app)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, click.generation == self.dockClickGeneration else { return }
+                guard !previews.isEmpty else {
+                    click.app.app.activate(options: [.activateIgnoringOtherApps])
+                    return
+                }
+                self.cachedPreviewsByPID[click.app.app.processIdentifier] = CachedWindowPreviews(
+                    previews: previews,
+                    expiresAt: Date().addingTimeInterval(Self.previewCacheLifetime)
+                )
+                self.finishDockClick(click, previews: previews)
+            }
+        }
+    }
+
+    private func finishDockClick(_ click: PendingDockClick, previews: [DockWindowPreview]) {
+        if previews.count == 1 {
+            activate(previews[0])
+        } else {
+            currentDockApp = click.app
+            presentPreview(previews, for: click.app)
+        }
+    }
+
+    private func handleDockRightMouseDown(axPoint: CGPoint) {
+        let appKitPoint = appKitPoint(fromAXPoint: axPoint)
+        if let targetDockApp = currentDockApp, targetDockApp.bounds.contains(appKitPoint) {
+            isDockContextMenuTracking = true
+            hidePreview(toward: targetDockApp.bounds)
+            return
+        }
+        if previewPanel?.isVisible == true, dockClickStripContains(appKitPoint) {
+            isDockContextMenuTracking = true
+            hidePreview()
+            return
+        }
+        isDockContextMenuTracking = false
     }
 
     private func handleDockContextMenuKeyDown(keyCode: Int64) {
