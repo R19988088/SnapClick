@@ -354,11 +354,50 @@ final class InputSourceController: ObservableObject {
     }
 
     func restartCurrentInputMethod() {
-        guard !isRestartingInputMethod, let inputMethod = currentRestartableInputMethod else {
+        restartCurrentInputMethod(preferWeType: false)
+    }
+
+    func restartCurrentInputMethod(preferWeType: Bool) {
+        let defaultInputMethod = Self.currentThirdPartyInputMethod()
+            ?? Self.runningThirdPartyInputMethod()
+            ?? currentRestartableInputMethod
+        let preferredRunningInputMethod = preferWeType
+            ? Self.runningThirdPartyInputMethod()
+            : nil
+        let inputMethod = preferredRunningInputMethod?.bundleID == "com.tencent.inputmethod.wetype"
+            ? preferredRunningInputMethod
+            : defaultInputMethod
+        guard !isRestartingInputMethod, let inputMethod else {
             return
         }
+        currentRestartableInputMethod = inputMethod
         isRestartingInputMethod = true
         inputMethodRestartError = nil
+
+        let relauncherURL = inputMethod.applicationURL
+            .appendingPathComponent("Contents/MacOS/WeTypeRelaunch")
+        if inputMethod.bundleID == "com.tencent.inputmethod.wetype",
+           FileManager.default.isExecutableFile(atPath: relauncherURL.path) {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let process = Process()
+                process.executableURL = relauncherURL
+                do {
+                    try process.run()
+                    process.waitUntilExit()
+                    let error = process.terminationStatus == 0
+                        ? nil
+                        : "WeTypeRelaunch exited with status \(process.terminationStatus)"
+                    DispatchQueue.main.async {
+                        self?.reopenInputMethod(inputMethod, priorError: error)
+                    }
+                } catch {
+                    DispatchQueue.main.async {
+                        self?.reopenInputMethod(inputMethod, priorError: error.localizedDescription)
+                    }
+                }
+            }
+            return
+        }
 
         for application in NSRunningApplication.runningApplications(
             withBundleIdentifier: inputMethod.bundleID
@@ -368,27 +407,29 @@ final class InputSourceController: ObservableObject {
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             Thread.sleep(forTimeInterval: 0.25)
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
-            process.arguments = ["imklaunchagent"]
-            try? process.run()
-            process.waitUntilExit()
-
             DispatchQueue.main.async {
-                let configuration = NSWorkspace.OpenConfiguration()
-                configuration.activates = false
-                NSWorkspace.shared.openApplication(
-                    at: inputMethod.applicationURL,
-                    configuration: configuration
-                ) { _, error in
-                    DispatchQueue.main.async {
-                        self?.inputMethodRestartError = error?.localizedDescription
-                        self?.isRestartingInputMethod = false
-                        self?.currentRestartableInputMethod = Self.currentThirdPartyInputMethod()
-                    }
-                }
+                self?.reopenInputMethod(inputMethod)
             }
         }
+    }
+
+    private func reopenInputMethod(_ inputMethod: RestartableInputMethod, priorError: String? = nil) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        NSWorkspace.shared.openApplication(
+            at: inputMethod.applicationURL,
+            configuration: configuration
+        ) { [weak self] _, error in
+            DispatchQueue.main.async {
+                self?.finishInputMethodRestart(error: priorError ?? error?.localizedDescription)
+            }
+        }
+    }
+
+    private func finishInputMethodRestart(error: String?) {
+        inputMethodRestartError = error
+        isRestartingInputMethod = false
+        currentRestartableInputMethod = Self.currentThirdPartyInputMethod()
     }
 
     func clearInputMethodRestartError() {
@@ -499,6 +540,26 @@ final class InputSourceController: ObservableObject {
         )
     }
 
+    private static func runningThirdPartyInputMethod() -> RestartableInputMethod? {
+        let candidates = NSWorkspace.shared.runningApplications.filter { application in
+            guard let applicationURL = application.bundleURL else { return false }
+            return applicationURL.pathExtension == "app" &&
+                applicationURL.standardizedFileURL.path.contains("/Library/Input Methods/")
+        }
+        guard let application = candidates.first(where: {
+            $0.bundleIdentifier == "com.tencent.inputmethod.wetype"
+        }) ?? candidates.first,
+              let bundleID = application.bundleIdentifier,
+              let applicationURL = application.bundleURL else {
+            return nil
+        }
+        return RestartableInputMethod(
+            bundleID: bundleID,
+            name: application.localizedName ?? applicationURL.deletingPathExtension().lastPathComponent,
+            applicationURL: applicationURL
+        )
+    }
+
     private static func inputSource(id: String) -> TISInputSource? {
         let filter = [kTISPropertyInputSourceID!: id as CFString] as CFDictionary
         let sources = TISCreateInputSourceList(filter, false).takeRetainedValue()
@@ -546,6 +607,19 @@ final class InputSourceController: ObservableObject {
     }
 
     private static func isInputSourceMenuBarPoint(_ point: CGPoint) -> Bool {
+        // This runs from a global mouse-down monitor on the main run loop, in
+        // the same run loop that services the event taps. AX hit-testing an
+        // arbitrary app window here can block for tens or hundreds of
+        // milliseconds when that app does not answer accessibility queries
+        // promptly, stalling drawing strokes in other apps. Menu-bar status
+        // items only live in the top menu-bar strip, so reject every other
+        // point with a pure coordinate check before touching AX.
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else {
+            return false
+        }
+        let menuBarBand = max(24, screen.frame.maxY - screen.visibleFrame.maxY) + 2
+        guard point.y >= screen.frame.maxY - menuBarBand else { return false }
+
         guard let agentPID = NSWorkspace.shared.runningApplications.first(where: {
             $0.bundleIdentifier == "com.apple.TextInputMenuAgent"
         })?.processIdentifier else {

@@ -101,6 +101,8 @@ class CaptureOverlayWindow: NSWindow {
         if event.keyCode == 53 { // ESC 键
             if overlayView.isScrollingCaptureActive {
                 overlayView.stopScrollingCapture(saveMode: .cancel)
+            } else if overlayView.resetAnnotationViewRotation() {
+                return
             } else {
                 onCancelled?()
             }
@@ -587,7 +589,7 @@ class CaptureOverlayView: NSView, AnnotationCanvasDelegate {
 
     private func updateCanvasBaseImage() {
         guard let canvas = self.canvas else { return }
-        canvas.frame = selectedRect
+        canvas.resizeFramePreservingAnnotations(to: selectedRect)
         
         let screenHeight = bounds.height
         let cropY = screenHeight - selectedRect.origin.y - selectedRect.height
@@ -1850,6 +1852,12 @@ class CaptureOverlayView: NSView, AnnotationCanvasDelegate {
            let tool = AnnotationToolType.allCases.first(where: { $0.shortcutKey == char }) {
             selectTool(tool)
         }
+    }
+
+    func resetAnnotationViewRotation() -> Bool {
+        guard isAnnotating else { return false }
+        canvas?.resetViewRotation()
+        return true
     }
 
     // MARK: - 坐标系转换辅助

@@ -22,21 +22,24 @@ struct ShortcutsSettingsView: View {
                             iconColor: .blue,
                             title: "区域截图".localized,
                             subtitle: "选取矩形区域".localized,
-                            hotkey: $settings.hotkeyAreaScreenshot
+                            hotkey: $settings.hotkeyAreaScreenshot,
+                            isEnabled: $settings.hotkeyAreaScreenshotEnabled
                         )
                         ShortcutCard(
                             icon: "macwindow",
                             iconColor: .teal,
                             title: "窗口截图".localized,
                             subtitle: "选取目标窗口".localized,
-                            hotkey: $settings.hotkeyWindowScreenshot
+                            hotkey: $settings.hotkeyWindowScreenshot,
+                            isEnabled: $settings.hotkeyWindowScreenshotEnabled
                         )
                         ShortcutCard(
                             icon: "arrow.up.and.down",
                             iconColor: .purple,
                             title: "长截图".localized,
                             subtitle: "滚动截取全屏".localized,
-                            hotkey: $settings.hotkeyLongScreenshot
+                            hotkey: $settings.hotkeyLongScreenshot,
+                            isEnabled: $settings.hotkeyLongScreenshotEnabled
                         )
                     }
                 }
@@ -52,21 +55,24 @@ struct ShortcutsSettingsView: View {
                         iconColor: .red,
                         title: "选区录制".localized,
                         subtitle: "选取矩形录制区域".localized,
-                        hotkey: $settings.hotkeyRecordArea
+                        hotkey: $settings.hotkeyRecordArea,
+                        isEnabled: $settings.hotkeyRecordAreaEnabled
                     )
                     ShortcutCard(
                         icon: "display",
                         iconColor: Color(red: 99/255, green: 102/255, blue: 241/255),
                         title: "全屏录制".localized,
                         subtitle: "立即录制全屏".localized,
-                        hotkey: $settings.hotkeyRecordScreen
+                        hotkey: $settings.hotkeyRecordScreen,
+                        isEnabled: $settings.hotkeyRecordScreenEnabled
                     )
                     ShortcutCard(
                         icon: "stop.circle.fill",
                         iconColor: Color(red: 239/255, green: 68/255, blue: 68/255),
                         title: "停止录制".localized,
                         subtitle: "停止并保存录制文件".localized,
-                        hotkey: $settings.hotkeyStopRecording
+                        hotkey: $settings.hotkeyStopRecording,
+                        isEnabled: $settings.hotkeyStopRecordingEnabled
                     )
                 }
             }
@@ -81,16 +87,39 @@ struct ShortcutsSettingsView: View {
                         iconColor: .orange,
                         title: "取色器".localized,
                         subtitle: "在屏幕任意位置拾取颜色".localized,
-                        hotkey: $settings.hotkeyColorPicker
+                        hotkey: $settings.hotkeyColorPicker,
+                        isEnabled: $settings.hotkeyColorPickerEnabled
                     )
                     ShortcutCard(
                         icon: "pin.fill",
                         iconColor: .indigo,
                         title: "剪贴板贴图".localized,
                         subtitle: "将剪贴板图片钉在屏幕上".localized,
-                        hotkey: $settings.hotkeyPin
+                        hotkey: $settings.hotkeyPin,
+                        isEnabled: $settings.hotkeyPinEnabled
                     )
                     // 占位，保持三列对齐
+                    Color.clear
+                        .frame(maxWidth: .infinity)
+                }
+            }
+
+            // ── 访达分组 ────────────────────────────────────────────────
+            VStack(alignment: .leading, spacing: 10) {
+                SectionLabel(title: "访达".localized, icon: "folder", color: .blue)
+
+                HStack(spacing: 12) {
+                    ShortcutCard(
+                        icon: "scissors",
+                        iconColor: Color(red: 236/255, green: 72/255, blue: 153/255),
+                        title: "文件剪切".localized,
+                        subtitle: "选中文件后标记，⌘V 移动".localized,
+                        hotkey: $settings.fileCutHotkey,
+                        isEnabled: $settings.fileCutEnabled
+                    )
+                    // 占位，保持三列对齐
+                    Color.clear
+                        .frame(maxWidth: .infinity)
                     Color.clear
                         .frame(maxWidth: .infinity)
                 }
@@ -105,7 +134,7 @@ struct ShortcutsSettingsView: View {
                     Text("修改后立即生效".localized)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.customPrimaryText)
-                    Text("点击快捷键区域后，按下目标组合键即可完成录制，更改会实时应用到全局监听。".localized)
+                    Text("点击快捷键区域后，按下目标组合键即可完成录制，更改会实时应用到全局监听。关闭开关后该快捷键不再抢占系统按键，菜单栏功能不受影响。".localized)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineSpacing(2)

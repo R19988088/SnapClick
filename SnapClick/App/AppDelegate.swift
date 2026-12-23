@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreVideo
 import IOKit.hidsystem
 import ScreenCaptureKit
 import SwiftUI
@@ -30,12 +31,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let screenCornerOverlayController = ScreenCornerOverlayController()
     private let windowShakeController = WindowShakeController()
     private let inputSourceController = InputSourceController.shared
+    private let externalFunctionKeyController = ExternalFunctionKeyController.shared
+    private let launcherDockController = LauncherDockController()
+    private var launchAudioTask: Task<Void, Never>?
+    private var backgroundActivity: NSObjectProtocol?
     private let finderPreheatQueue = DispatchQueue(
         label: "com.snapclick.finder-preheat",
         qos: .utility
     )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // SnapClick 依赖全局事件监听与常驻定时器（启动器角落触发、快捷键、
+        // 平滑滚动等）。App Nap 会把后台应用的定时器合并到 ~1s 以上，
+        // 导致长时间空闲后启动器不再响应，表现为“卡住”。
+        backgroundActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "Global input monitoring and launcher triggers"
+        )
         NSApp.applicationIconImage = NSImage(named: "AppIcon")
 
         statusBarController = StatusBarController(appDelegate: self)
@@ -43,7 +55,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HotkeyManager.shared.registerAll()
         windowShakeController.start()
         inputSourceController.start()
-        SoftwareVolumeController.shared.prepareForLaunch()
+        externalFunctionKeyController.start()
+        SmoothScrollController.shared.start()
+        launchAudioTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            await SoftwareVolumeController.shared.prepareForLaunch()
+            if AppSettings.shared.restartInputMethodOnLaunch {
+                inputSourceController.restartCurrentInputMethod(preferWeType: true)
+            }
+        }
         setupFinderCommandObserver()
         handleFinderCommand()
 
@@ -78,6 +99,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         NotificationCenter.default.addObserver(
             self,
+            selector: #selector(updateExternalFunctionKeys),
+            name: .externalFunctionKeysUseStandardDidChange,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(reconcileExternalFunctionKeysAfterWake),
+            name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(reconcileExternalFunctionKeysAfterDisplayChange),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
             selector: #selector(updateDockWindowControl),
             name: .dockWindowControlDidChange,
             object: nil
@@ -98,6 +137,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateFinderKeyActions()
         updateScreenCorners()
 
+        LauncherTriggerController.shared.start()
+        launcherDockController.setEnabled(AppSettings.shared.launcherEnabled)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(updateLauncher),
+            name: .launcherSettingsDidChange,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(updateLauncher),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+
         // 监听毛玻璃透明效果变化
         NotificationCenter.default.addObserver(
             self,
@@ -113,7 +167,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let backgroundActivity {
+            ProcessInfo.processInfo.endActivity(backgroundActivity)
+            self.backgroundActivity = nil
+        }
+        launchAudioTask?.cancel()
+        LauncherTriggerController.shared.shutdown()
+        launcherDockController.stop()
+        LauncherStore.shared.stop()
         SoftwareVolumeController.shared.restoreAndStop()
+        externalFunctionKeyController.stop()
+        SmoothScrollController.shared.stop()
         inputSourceController.stop()
         windowShakeController.stop()
     }
@@ -121,7 +185,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 将系统中已安装的终端 / 编辑器信息、常用目录 / 文件类型图标
     /// 全部预加载并写入 SharedStore，供沙盒内的 FinderExtension 直接读取。
     /// FinderExtension 之后不再调用任何会触发 TCC 的 NSWorkspace API。
-    private func preheatFinderMenuAssets() {
+    private func preheatFinderMenuAssets(force: Bool = false) {
+        guard force || !IconCache.isCurrent else { return }
         let terminalCandidates: [(name: String, bundleID: String)] = [
             ("Terminal",  "com.apple.Terminal"),
             ("iTerm2",    "com.googlecode.iterm2"),
@@ -147,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func handleFinderMenuAssetsChanged() {
-        preheatFinderMenuAssets()
+        preheatFinderMenuAssets(force: true)
     }
 
     @objc private func updateActivationPolicy() {
@@ -166,12 +231,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func updateFinderKeyActions() {
         finderKeyActionController.setEnabled(
-            AppSettings.shared.finderDeleteToTrashEnabled || AppSettings.shared.finderDoubleShiftCopyNamesEnabled
+            AppSettings.shared.finderDeleteToTrashEnabled
+                || AppSettings.shared.finderDoubleShiftCopyNamesEnabled
+                || AppSettings.shared.fileCutEnabled
         )
+    }
+
+    @objc private func updateExternalFunctionKeys() {
+        externalFunctionKeyController.noteTopologyChange(.settingChanged)
+    }
+
+    @objc private func reconcileExternalFunctionKeysAfterWake() {
+        externalFunctionKeyController.reconcileAfterWake()
+    }
+
+    @objc private func reconcileExternalFunctionKeysAfterDisplayChange() {
+        externalFunctionKeyController.noteTopologyChange(.displayChanged)
     }
 
     @objc private func updateScreenCorners() {
         screenCornerOverlayController.setEnabled(AppSettings.shared.screenCornerEnabled)
+    }
+
+    @MainActor @objc private func updateLauncher() {
+        LauncherTriggerController.shared.start()
+        launcherDockController.setEnabled(AppSettings.shared.launcherEnabled)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -198,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 defer: false
             )
             window.title = "SnapClick 设置"
+            window.identifier = SmoothScrollController.settingsWindowID
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.titlebarSeparatorStyle = .none
@@ -219,6 +304,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func closeSettings() {
         settingsWindow?.orderOut(nil)
+    }
+
+    @MainActor func openLauncher() {
+        LauncherWindowController.shared.show()
     }
 
     private func applyAppearance(to window: NSWindow?) {
@@ -374,6 +463,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+private final class LauncherDockController {
+    private let notificationName = Notification.Name("com.snapclick.launcher.open")
+    private var observer: NSObjectProtocol?
+    private var helper: NSRunningApplication?
+    private var generation = 0
+    private var lastRequestTime: TimeInterval = 0
+
+    func setEnabled(_ enabled: Bool) {
+        if enabled { start() } else { stop() }
+    }
+
+    private func start() {
+        guard observer == nil else { return }
+        generation += 1
+        let generation = generation
+        observer = DistributedNotificationCenter.default().addObserver(
+            forName: notificationName,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor [weak self] in self?.handleLauncherRequest() }
+        }
+        guard let url = Bundle.main.builtInPlugInsURL?
+            .deletingLastPathComponent()
+            .appendingPathComponent("Library/LoginItems/SnapClick Launcher.app") else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self] app, _ in
+            DispatchQueue.main.async {
+                guard let self else {
+                    app?.terminate()
+                    return
+                }
+                guard self.generation == generation else {
+                    if self.observer == nil { app?.terminate() }
+                    return
+                }
+                guard self.observer != nil else {
+                    app?.terminate()
+                    return
+                }
+                self.helper = app
+            }
+        }
+    }
+
+    @MainActor private func handleLauncherRequest() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastRequestTime > 0.25 else { return }
+        lastRequestTime = now
+        LauncherWindowController.shared.toggleFromDock()
+    }
+
+    func stop() {
+        generation += 1
+        if let observer {
+            DistributedNotificationCenter.default().removeObserver(observer)
+            self.observer = nil
+        }
+        helper?.terminate()
+        helper = nil
+    }
+}
+
 private func dockPreviewPointerPath(in bounds: CGRect, orientation: String) -> CGPath {
     let path = CGMutablePath()
     switch orientation {
@@ -397,11 +550,16 @@ private func dockPreviewPointerPath(in bounds: CGRect, orientation: String) -> C
 private final class FinderDockPreviewController {
     private enum PreviewMetrics {
         static let tileWidth: CGFloat = 179
-        static let tileHeight: CGFloat = 161
+        static let tileHeight: CGFloat = 179
         static let imageInset: CGFloat = 7
         static let imageHeight: CGFloat = 147
+        static let titleHeight: CGFloat = 16
+        static let titleInset: CGFloat = 5
+        static let titleBottomInset: CGFloat = 5
+        static let titleSpacing: CGFloat = 4
+        static let closeButtonSize: CGFloat = 30
         static let spacing: CGFloat = 6
-        static let panelHeight: CGFloat = 177
+        static let panelHeight: CGFloat = 195
         static let tileCornerRadius: CGFloat = 16
         static let imageCornerRadius: CGFloat = 14
         static let panelCornerRadius: CGFloat = 22
@@ -440,8 +598,15 @@ private final class FinderDockPreviewController {
         }
     }
 
+    private final class PreviewPanel: NSPanel {
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { false }
+    }
+
     private final class PreviewTile: NSControl {
         private final class CloseButton: NSButton {
+            override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
             override func draw(_ dirtyRect: NSRect) {
                 let oval = NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2))
                 let shadow = NSShadow()
@@ -464,7 +629,7 @@ private final class FinderDockPreviewController {
                 NSColor.darkGray.setStroke()
                 let path = NSBezierPath()
                 path.lineWidth = 2
-                let inset: CGFloat = 6
+                let inset = bounds.width / 3
                 path.move(to: NSPoint(x: inset, y: inset))
                 path.line(to: NSPoint(x: bounds.maxX - inset, y: bounds.maxY - inset))
                 path.move(to: NSPoint(x: bounds.maxX - inset, y: inset))
@@ -525,6 +690,7 @@ private final class FinderDockPreviewController {
 
         private let accentView = NSView()
         private let imageView = ThumbnailView()
+        private let titleLabel = NSTextField(labelWithString: "")
         private let closeButton = CloseButton()
         private var trackingArea: NSTrackingArea?
         private var widthConstraint: NSLayoutConstraint?
@@ -558,7 +724,7 @@ private final class FinderDockPreviewController {
             imageView.image = preview.image
             imageView.frame = NSRect(
                 x: PreviewMetrics.imageInset,
-                y: PreviewMetrics.imageInset,
+                y: PreviewMetrics.titleBottomInset + PreviewMetrics.titleHeight + PreviewMetrics.titleSpacing,
                 width: PreviewMetrics.tileWidth - PreviewMetrics.imageInset * 2,
                 height: PreviewMetrics.imageHeight
             )
@@ -566,7 +732,26 @@ private final class FinderDockPreviewController {
             imageView.layer?.masksToBounds = false
             contentView.addSubview(imageView)
 
-            closeButton.frame = NSRect(x: 11, y: PreviewMetrics.tileHeight - 29, width: 18, height: 18)
+            titleLabel.stringValue = preview.title
+            titleLabel.frame = NSRect(
+                x: PreviewMetrics.imageInset + PreviewMetrics.titleInset,
+                y: PreviewMetrics.titleBottomInset,
+                width: PreviewMetrics.tileWidth - (PreviewMetrics.imageInset + PreviewMetrics.titleInset) * 2,
+                height: PreviewMetrics.titleHeight
+            )
+            titleLabel.font = .systemFont(ofSize: 11)
+            titleLabel.textColor = .labelColor
+            titleLabel.alignment = .center
+            titleLabel.lineBreakMode = .byTruncatingTail
+            titleLabel.maximumNumberOfLines = 1
+            contentView.addSubview(titleLabel)
+
+            closeButton.frame = NSRect(
+                x: 5,
+                y: PreviewMetrics.tileHeight - PreviewMetrics.closeButtonSize - 5,
+                width: PreviewMetrics.closeButtonSize,
+                height: PreviewMetrics.closeButtonSize
+            )
             closeButton.bezelStyle = .regularSquare
             closeButton.isBordered = false
             closeButton.wantsLayer = true
@@ -607,6 +792,8 @@ private final class FinderDockPreviewController {
             closeButton.alphaValue = 0
         }
 
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
         override func mouseDown(with event: NSEvent) {
             actionHandler?()
         }
@@ -619,11 +806,13 @@ private final class FinderDockPreviewController {
             imageView.image = image
         }
 
-        func collapse(completion: @escaping () -> Void) {
+        func collapse(alongside animations: () -> Void, completion: @escaping () -> Void) {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.18
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 widthConstraint?.animator().constant = 0
                 animator().alphaValue = 0
+                animations()
             } completionHandler: {
                 self.removeFromSuperview()
                 completion()
@@ -654,6 +843,36 @@ private final class FinderDockPreviewController {
         let isMinimized: Bool
     }
 
+    private struct ThumbnailCaptureResult: @unchecked Sendable {
+        let windowID: CGWindowID
+        let image: NSImage?
+    }
+
+    private struct ShareableContentRequest {
+        let cached: SCShareableContent?
+        let task: Task<SCShareableContent, Error>?
+        let generation: Int
+    }
+
+    private struct CachedWindowPreviews {
+        let previews: [DockWindowPreview]
+        let expiresAt: Date
+    }
+
+    private struct ThumbnailCacheEntry {
+        let image: NSImage
+        let size: CGSize
+        let expiresAt: Date
+    }
+
+    private struct ThumbnailCacheKey: Hashable {
+        let appPID: pid_t
+        let windowID: CGWindowID
+    }
+
+    private static let thumbnailCaptureConcurrency: Int = 4
+    private static let previewCacheLifetime: TimeInterval = 3
+
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var retryTimer: Timer?
@@ -664,13 +883,28 @@ private final class FinderDockPreviewController {
     private var currentDockApp: DockApp?
     private var isHidingPreview = false
     private var isDockContextMenuTracking = false
-    private var pendingDockClick: (app: DockApp, hadVisibleWindow: Bool)?
+    private var pendingDockClick: (app: DockApp, previews: [DockWindowPreview])?
+    private var pendingMouseMovePoint: CGPoint?
+    private var isMouseMoveScheduled = false
+    private var mouseMoveGeneration = 0
+    private let mouseMoveLock = NSLock()
     private var lastRefresh = Date.distantPast
+    private let windowEnumerationQueue = DispatchQueue(
+        label: "com.snapclick.dock-window-enumeration",
+        qos: .userInitiated
+    )
+    private var previewLoadGeneration = 0
+    private var cachedPreviewsByPID: [pid_t: CachedWindowPreviews] = [:]
     private var thumbnailTilesByWindowID: [CGWindowID: PreviewTile] = [:]
     private var loadedThumbnailWindowIDs = Set<CGWindowID>()
     private var loadingThumbnailWindowIDs = Set<CGWindowID>()
+    private var thumbnailCache: [ThumbnailCacheKey: ThumbnailCacheEntry] = [:]
     private var thumbnailTask: Task<Void, Never>?
     private var didRequestScreenRecordingForDockPreview = false
+    private var cachedShareableContent: SCShareableContent?
+    private var shareableContentTask: Task<SCShareableContent, Error>?
+    private let shareableContentLock = NSLock()
+    private var shareableContentGeneration = 0
 
     func setEnabled(_ enabled: Bool) {
         enabled ? start() : stop()
@@ -710,25 +944,27 @@ private final class FinderDockPreviewController {
             }
 
             if type == .keyDown {
-                guard controller.isDockContextMenuTracking else { return Unmanaged.passUnretained(event) }
                 let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-                DispatchQueue.main.async {
-                    controller.handleDockContextMenuKeyDown(keyCode: keyCode)
-                }
+                controller.enqueueDockContextMenuKeyDown(keyCode: keyCode)
                 return Unmanaged.passUnretained(event)
             }
 
             let point = event.location
-            DispatchQueue.main.async {
-                controller.handle(type: type, axPoint: point)
+            if type == .mouseMoved {
+                controller.enqueueMouseMoved(axPoint: point)
+                return Unmanaged.passUnretained(event)
             }
+            if type == .leftMouseDown || type == .leftMouseUp {
+                return controller.handleEventTap(type: type, event: event)
+            }
+            controller.enqueueDiscreteEvent(type: type, axPoint: point)
             return Unmanaged.passUnretained(event)
         }
 
         eventTap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
-            options: .listenOnly,
+            options: .defaultTap,
             eventsOfInterest: CGEventMask(eventMask),
             callback: callback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()
@@ -745,6 +981,9 @@ private final class FinderDockPreviewController {
             CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
             CGEvent.tapEnable(tap: eventTap, enable: true)
         }
+        if #available(macOS 14.0, *) {
+            prewarmShareableContent()
+        }
     }
 
     private func stop() {
@@ -759,8 +998,12 @@ private final class FinderDockPreviewController {
         runLoopSource = nil
         pendingDockClick = nil
         isDockContextMenuTracking = false
+        clearPendingMouseMove()
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        cachedPreviewsByPID = [:]
+        thumbnailCache = [:]
+        clearShareableContentCache()
         hidePreview()
     }
 
@@ -788,18 +1031,101 @@ private final class FinderDockPreviewController {
         retryTimer = nil
     }
 
+    private func enqueueMouseMoved(axPoint: CGPoint) {
+        mouseMoveLock.lock()
+        pendingMouseMovePoint = axPoint
+        guard !isMouseMoveScheduled else {
+            mouseMoveLock.unlock()
+            return
+        }
+        isMouseMoveScheduled = true
+        mouseMoveGeneration &+= 1
+        let generation = mouseMoveGeneration
+        mouseMoveLock.unlock()
+
+        DispatchQueue.main.async { [weak self] in
+            self?.drainPendingMouseMove(generation: generation)
+        }
+    }
+
+    private func drainPendingMouseMove(generation: Int) {
+        mouseMoveLock.lock()
+        guard isMouseMoveScheduled, mouseMoveGeneration == generation else {
+            mouseMoveLock.unlock()
+            return
+        }
+        let point = pendingMouseMovePoint
+        pendingMouseMovePoint = nil
+        isMouseMoveScheduled = false
+        mouseMoveLock.unlock()
+        guard let point else { return }
+        handle(type: .mouseMoved, axPoint: point)
+    }
+
+    private func enqueueDiscreteEvent(type: CGEventType, axPoint: CGPoint) {
+        mouseMoveLock.lock()
+        let pendingPoint = pendingMouseMovePoint
+        pendingMouseMovePoint = nil
+        isMouseMoveScheduled = false
+        mouseMoveGeneration &+= 1
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if let pendingPoint {
+                self.handle(type: .mouseMoved, axPoint: pendingPoint)
+            }
+            self.handle(type: type, axPoint: axPoint)
+        }
+        mouseMoveLock.unlock()
+    }
+
+    private func enqueueDockContextMenuKeyDown(keyCode: Int64) {
+        mouseMoveLock.lock()
+        let pendingPoint = pendingMouseMovePoint
+        pendingMouseMovePoint = nil
+        isMouseMoveScheduled = false
+        mouseMoveGeneration &+= 1
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if let pendingPoint {
+                self.handle(type: .mouseMoved, axPoint: pendingPoint)
+            }
+            guard self.isDockContextMenuTracking else { return }
+            self.handleDockContextMenuKeyDown(keyCode: keyCode)
+        }
+        mouseMoveLock.unlock()
+    }
+
+    private func clearPendingMouseMove() {
+        mouseMoveLock.lock()
+        pendingMouseMovePoint = nil
+        isMouseMoveScheduled = false
+        mouseMoveGeneration &+= 1
+        mouseMoveLock.unlock()
+    }
+
+    private func handleEventTap(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        let consumed: Bool
+        switch type {
+        case .leftMouseDown:
+            pendingDockClick = nil
+            if isDockContextMenuTracking {
+                isDockContextMenuTracking = false
+                consumed = false
+            } else {
+                consumed = handleDockMouseDown(axPoint: event.location)
+            }
+        case .leftMouseUp:
+            consumed = handleDockMouseUp(axPoint: event.location)
+        default:
+            consumed = false
+        }
+        return consumed ? nil : Unmanaged.passUnretained(event)
+    }
+
     private func handle(type: CGEventType, axPoint: CGPoint) {
         switch type {
         case .mouseMoved:
             handleMouseMoved(axPoint: axPoint)
-        case .leftMouseDown:
-            if isDockContextMenuTracking {
-                isDockContextMenuTracking = false
-                return
-            }
-            handleDockMouseDown(axPoint: axPoint)
-        case .leftMouseUp:
-            handleDockMouseUp(axPoint: axPoint)
         case .rightMouseDown:
             handleDockRightMouseDown(axPoint: axPoint)
         default:
@@ -811,6 +1137,21 @@ private final class FinderDockPreviewController {
         guard !isDockContextMenuTracking else { return }
         guard !isHidingPreview else { return }
         let appKitPoint = appKitPoint(fromAXPoint: axPoint)
+        if !dockProximityContains(appKitPoint) {
+            if let currentDockApp,
+               dockRetentionContains(appKitPoint, bounds: currentDockApp.bounds, axis: dockLayoutAxis()) {
+                return
+            }
+            if currentDockApp != nil,
+               previewPanel?.frame.insetBy(dx: -10, dy: -10).contains(appKitPoint) == true {
+                return
+            }
+            hidePreview()
+            return
+        }
+        if let currentDockApp, currentDockApp.bounds.contains(appKitPoint) {
+            return
+        }
         if let dockApp = dockApp(atAXPoint: axPoint) {
             if let currentDockApp,
                currentDockApp.app.processIdentifier != dockApp.app.processIdentifier {
@@ -830,37 +1171,53 @@ private final class FinderDockPreviewController {
                 return
             }
 
-            if Date().timeIntervalSince(lastRefresh) > 0.12 {
-                lastRefresh = Date()
-                showPreview(for: currentDockApp ?? dockApp)
-            }
+            return
         } else if let currentDockApp,
                   dockRetentionContains(appKitPoint, bounds: currentDockApp.bounds, axis: dockLayoutAxis()) {
             return
-        } else if let currentDockApp, previewPanel?.frame.insetBy(dx: -10, dy: -10).contains(appKitPoint) == true {
-            if Date().timeIntervalSince(lastRefresh) > 0.25 {
-                lastRefresh = Date()
-                showPreview(for: currentDockApp)
-            }
+        } else if currentDockApp != nil, previewPanel?.frame.insetBy(dx: -10, dy: -10).contains(appKitPoint) == true {
+            return
         } else {
             hidePreview()
         }
     }
 
-    private func handleDockMouseDown(axPoint: CGPoint) {
-        guard let dockApp = dockApp(atAXPoint: axPoint) else { return }
+    private func handleDockMouseDown(axPoint: CGPoint) -> Bool {
+        let appKitPoint = appKitPoint(fromAXPoint: axPoint)
+        // Let clicks on the preview thumbnails/close buttons reach AppKit.
+        if let panel = previewPanel, panel.isVisible, panel.frame.contains(appKitPoint) {
+            return false
+        }
+        // Avoid an accessibility hit-test on the Dock for every mouse-down in
+        // other apps. AXUIElementCopyElementAtPosition can block the event tap
+        // callback for tens of milliseconds when the window under the pointer
+        // is slow or does not expose accessibility, stalling pen/mouse drags.
+        guard dockClickStripContains(appKitPoint) else { return false }
+        let cachedDockApp = currentDockApp.flatMap { currentDockApp in
+            currentDockApp.bounds.contains(appKitPoint) ? currentDockApp : nil
+        }
+        guard let dockApp = cachedDockApp ?? dockApp(atAXPoint: axPoint) else { return false }
         let previews = copyWindows(for: dockApp.app)
-        guard !previews.isEmpty else { return }
-        pendingDockClick = (dockApp, shouldMinimizeOnDockClick(app: dockApp.app, previews: previews))
+        guard !previews.isEmpty else { return false }
+        pendingDockClick = (dockApp, previews)
+        return true
     }
 
-    private func handleDockMouseUp(axPoint: CGPoint) {
-        guard let pendingDockClick else { return }
+    private func handleDockMouseUp(axPoint: CGPoint) -> Bool {
+        guard let pendingDockClick else { return false }
         self.pendingDockClick = nil
-        guard dockApp(atAXPoint: axPoint)?.app.processIdentifier == pendingDockClick.app.app.processIdentifier else { return }
-        let previews = copyWindows(for: pendingDockClick.app.app)
-        guard !previews.isEmpty else { return }
-        setWindows(previews, minimized: pendingDockClick.hadVisibleWindow)
+        guard pendingDockClick.app.bounds.contains(appKitPoint(fromAXPoint: axPoint)) else { return true }
+        let click = pendingDockClick
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if click.previews.count == 1 {
+                self.activate(click.previews[0])
+            } else {
+                self.currentDockApp = click.app
+                self.presentPreview(click.previews, for: click.app)
+            }
+        }
+        return true
     }
 
     private func handleDockRightMouseDown(axPoint: CGPoint) {
@@ -883,7 +1240,45 @@ private final class FinderDockPreviewController {
     }
 
     private func showPreview(for dockApp: DockApp) {
-        let previews = copyWindows(for: dockApp.app)
+        if let previews = cachedPreviews(for: dockApp.app) {
+            presentPreview(previews, for: dockApp)
+            return
+        }
+
+        previewLoadGeneration &+= 1
+        let generation = previewLoadGeneration
+        windowEnumerationQueue.async { [weak self] in
+            guard let self else { return }
+            let shouldEnumerate = DispatchQueue.main.sync {
+                self.previewLoadGeneration == generation
+                    && self.currentDockApp?.app.processIdentifier == dockApp.app.processIdentifier
+            }
+            guard shouldEnumerate else { return }
+            let previews = self.copyWindows(for: dockApp.app)
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      self.previewLoadGeneration == generation,
+                      self.currentDockApp?.app.processIdentifier == dockApp.app.processIdentifier else { return }
+                self.cachedPreviewsByPID[dockApp.app.processIdentifier] = CachedWindowPreviews(
+                    previews: previews,
+                    expiresAt: Date().addingTimeInterval(Self.previewCacheLifetime)
+                )
+                self.presentPreview(previews, for: dockApp)
+            }
+        }
+    }
+
+    private func cachedPreviews(for app: NSRunningApplication) -> [DockWindowPreview]? {
+        guard let entry = cachedPreviewsByPID[app.processIdentifier] else { return nil }
+        guard entry.expiresAt > Date() else {
+            cachedPreviewsByPID.removeValue(forKey: app.processIdentifier)
+            return nil
+        }
+        return entry.previews
+    }
+
+    private func presentPreview(_ previews: [DockWindowPreview], for dockApp: DockApp) {
+        guard !isDockContextMenuTracking, !isHidingPreview else { return }
         guard !previews.isEmpty else {
             hidePreview()
             return
@@ -973,18 +1368,22 @@ private final class FinderDockPreviewController {
 
     private func hidePreview() {
         guard !isHidingPreview else { return }
+        guard previewPanel?.isVisible == true || currentDockApp != nil else { return }
         previewPanel?.orderOut(nil)
         clearPreviewState()
     }
 
     private func hidePreview(toward dockIconBounds: CGRect) {
-        guard !isHidingPreview,
-              let panel = previewPanel,
-              panel.isVisible else { return }
-        isHidingPreview = true
+        previewLoadGeneration &+= 1
         pendingDockClick = nil
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        guard !isHidingPreview else { return }
+        guard let panel = previewPanel, panel.isVisible else {
+            clearPreviewState()
+            return
+        }
+        isHidingPreview = true
 
         let originalFrame = panel.frame
         let collapseFrame = CGRect(
@@ -1009,6 +1408,9 @@ private final class FinderDockPreviewController {
     }
 
     private func clearPreviewState() {
+        previewLoadGeneration &+= 1
+        thumbnailTask?.cancel()
+        thumbnailTask = nil
         previewAppPID = nil
         previewOrientation = nil
         lastPreviewFingerprint = nil
@@ -1019,7 +1421,7 @@ private final class FinderDockPreviewController {
     }
 
     private func makePanel() -> NSPanel {
-        let panel = NSPanel(
+        let panel = PreviewPanel(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -1187,8 +1589,21 @@ private final class FinderDockPreviewController {
         let validAXWindows = validAXWindows(for: app.processIdentifier)
         let cgWindows = copyCGWindows(for: app)
         let appName = app.localizedName ?? "App"
-        return cgWindows.compactMap { item in
+        let visiblePreviews = cgWindows.compactMap { item in
             previewForCGWindow(item, app: app, appName: appName, cgWindows: cgWindows, validAXWindows: validAXWindows)
+        }
+        let visibleWindowIDs = Set(visiblePreviews.compactMap(\.windowID))
+        let unmatchedAXWindows = validAXWindows.filter { !visibleWindowIDs.contains($0.windowID) }
+        return visiblePreviews + unmatchedAXWindows.map { window in
+            DockWindowPreview(
+                title: window.title.isEmpty ? appName : window.title,
+                isMinimized: window.isMinimized || app.isHidden,
+                image: nil,
+                windowID: window.windowID,
+                axWindow: window.element,
+                app: app,
+                bounds: window.bounds
+            )
         }
     }
 
@@ -1293,59 +1708,97 @@ private final class FinderDockPreviewController {
         CGSOrderWindow(CGSMainConnectionID(), UInt32(id), 1, 0)
     }
 
-    private func shouldMinimizeOnDockClick(app: NSRunningApplication, previews: [DockWindowPreview]) -> Bool {
-        NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
-            && previews.contains { !$0.isMinimized }
-    }
-
-    private func setWindows(_ previews: [DockWindowPreview], minimized: Bool) {
-        for preview in previews {
-            if let axWindow = preview.axWindow {
-                setWindow(axWindow, minimized: minimized)
-            }
-        }
-        if !minimized {
-            previews.first?.app.activate(options: [.activateIgnoringOtherApps])
-        }
-        hidePreview()
-    }
-
-    private func setWindow(_ window: AXUIElement, minimized: Bool) {
-        if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, minimized ? kCFBooleanTrue : kCFBooleanFalse) == .success {
-            return
-        }
-        guard minimized else { return }
-        var buttonValue: CFTypeRef?
-        if AXUIElementCopyAttributeValue(window, kAXMinimizeButtonAttribute as CFString, &buttonValue) == .success,
-           let button = buttonValue {
-            AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
-        }
-    }
-
     private func close(_ preview: DockWindowPreview, tile: PreviewTile?) {
         guard let axWindow = preview.axWindow else { return }
-        var buttonValue: CFTypeRef?
-        if AXUIElementCopyAttributeValue(axWindow, kAXCloseButtonAttribute as CFString, &buttonValue) == .success,
-           let button = buttonValue {
-            AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
-        }
         if let windowID = preview.windowID {
             thumbnailTilesByWindowID.removeValue(forKey: windowID)
             loadedThumbnailWindowIDs.remove(windowID)
             loadingThumbnailWindowIDs.remove(windowID)
+            thumbnailCache.removeValue(forKey: ThumbnailCacheKey(
+                appPID: preview.app.processIdentifier,
+                windowID: windowID
+            ))
         }
-        tile?.collapse { [weak self] in
-            self?.shrinkPreviewPanelAfterTileClose()
+        cachedPreviewsByPID.removeValue(forKey: preview.app.processIdentifier)
+
+        guard let tile,
+              let stack = tile.superview as? NSStackView,
+              let panel = previewPanel,
+              let currentDockApp else {
+            closeWindow(axWindow)
+            return
+        }
+
+        let remainingCount = max(stack.arrangedSubviews.count - 1, 0)
+        guard remainingCount > 0 else {
+            tile.collapse(alongside: {}) { [weak self] in self?.hidePreview() }
+            closeWindow(axWindow)
+            return
+        }
+
+        let contentWidth = CGFloat(remainingCount) * PreviewMetrics.tileWidth
+            + CGFloat(max(remainingCount - 1, 0)) * PreviewMetrics.spacing
+            + 16
+        let orientation = dockOrientation()
+        let sidePointerWidth = orientation == "bottom" ? 0 : PreviewMetrics.pointerSize
+        let panelWidth = min(contentWidth, visibleFrame(near: currentDockApp.bounds).width - 24 - sidePointerWidth)
+        let targetFrame = frame(width: panelWidth, height: PreviewMetrics.panelHeight, near: currentDockApp.bounds)
+
+        tile.collapse(alongside: {
+            stack.animator().setFrameSize(NSSize(width: contentWidth, height: PreviewMetrics.panelHeight))
+            panel.animator().setFrame(targetFrame, display: true)
+        }) { [weak self, weak stack, weak panel] in
+            guard let self, let stack, let panel else { return }
+            self.finishPreviewPanelResize(
+                panel: panel,
+                stack: stack,
+                panelWidth: panelWidth,
+                contentWidth: contentWidth,
+                panelFrame: targetFrame,
+                dockBounds: currentDockApp.bounds,
+                orientation: orientation
+            )
+        }
+        closeWindow(axWindow)
+    }
+
+    private func closeWindow(_ axWindow: AXUIElement) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var buttonValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axWindow, kAXCloseButtonAttribute as CFString, &buttonValue) == .success,
+               let button = buttonValue {
+                AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
+            }
         }
     }
 
-    private func shrinkPreviewPanelAfterTileClose() {
-        guard !thumbnailTilesByWindowID.isEmpty else {
-            hidePreview()
-            return
-        }
-        guard let currentDockApp else { return }
-        showPreview(for: currentDockApp)
+    private func finishPreviewPanelResize(
+        panel: NSPanel,
+        stack: NSStackView,
+        panelWidth: CGFloat,
+        contentWidth: CGFloat,
+        panelFrame: CGRect,
+        dockBounds: CGRect,
+        orientation: String
+    ) {
+        guard let scrollView = stack.enclosingScrollView else { return }
+        let contentFrame = panelContentFrame(
+            width: panelWidth,
+            height: PreviewMetrics.panelHeight,
+            orientation: orientation
+        )
+        let pointerCenter = orientation == "bottom"
+            ? dockBounds.midX - panelFrame.minX
+            : dockBounds.midY - panelFrame.minY
+        stack.frame = NSRect(x: 0, y: 0, width: contentWidth, height: PreviewMetrics.panelHeight)
+        scrollView.hasHorizontalScroller = contentWidth > panelWidth
+        panel.contentView = panelGlassView(
+            contentView: scrollView,
+            orientation: orientation,
+            pointerCenter: pointerCenter,
+            panelSize: panelFrame.size,
+            bodyFrame: contentFrame
+        )
     }
 
     private func windowTitle(_ window: AXUIElement) -> String {
@@ -1390,7 +1843,7 @@ private final class FinderDockPreviewController {
     }
 
     private func copyCGWindows(for app: NSRunningApplication) -> [[String: Any]] {
-        guard let info = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
         let ownerNames = windowOwnerNames(for: app)
         return info.filter { item in
             (item[kCGWindowLayer as String] as? Int) == 0 &&
@@ -1421,6 +1874,110 @@ private final class FinderDockPreviewController {
         return windowID
     }
 
+    @available(macOS 14.0, *)
+    private func prewarmShareableContent() {
+        Task { [weak self] in
+            _ = try? await self?.loadShareableContent(forceRefresh: false)
+        }
+    }
+
+    @available(macOS 14.0, *)
+    private func loadShareableContent(forceRefresh: Bool) async throws -> SCShareableContent {
+        let request: ShareableContentRequest = withShareableContentLock {
+            if let shareableContentTask {
+                return ShareableContentRequest(
+                    cached: nil,
+                    task: shareableContentTask,
+                    generation: shareableContentGeneration
+                )
+            }
+            if !forceRefresh, let cachedShareableContent {
+                return ShareableContentRequest(
+                    cached: cachedShareableContent,
+                    task: nil,
+                    generation: shareableContentGeneration
+                )
+            }
+
+            if forceRefresh { cachedShareableContent = nil }
+            shareableContentGeneration &+= 1
+            let task = Task.detached(priority: .utility) {
+                try await SCShareableContent.excludingDesktopWindows(
+                    false,
+                    onScreenWindowsOnly: false
+                )
+            }
+            shareableContentTask = task
+            return ShareableContentRequest(
+                cached: nil,
+                task: task,
+                generation: shareableContentGeneration
+            )
+        }
+
+        if let cached = request.cached { return cached }
+        guard let task = request.task else { throw CancellationError() }
+        do {
+            let content = try await task.value
+            withShareableContentLock {
+                guard shareableContentGeneration == request.generation else { return }
+                cachedShareableContent = content
+                shareableContentTask = nil
+            }
+            return content
+        } catch {
+            withShareableContentLock {
+                guard shareableContentGeneration == request.generation else { return }
+                shareableContentTask = nil
+            }
+            throw error
+        }
+    }
+
+    private func clearShareableContentCache() {
+        let task: Task<SCShareableContent, Error>? = withShareableContentLock {
+            shareableContentGeneration &+= 1
+            let task = shareableContentTask
+            shareableContentTask = nil
+            cachedShareableContent = nil
+            return task
+        }
+        task?.cancel()
+    }
+
+    private func withShareableContentLock<T>(_ body: () -> T) -> T {
+        shareableContentLock.lock()
+        defer { shareableContentLock.unlock() }
+        return body()
+    }
+
+    private func applyCachedThumbnails(
+        for previews: [DockWindowPreview],
+        tilesByWindowID: [CGWindowID: PreviewTile]
+    ) {
+        let now = Date()
+        thumbnailCache = thumbnailCache.filter { $0.value.expiresAt > now }
+        for preview in previews {
+            guard let windowID = preview.windowID,
+                  let entry = thumbnailCache[ThumbnailCacheKey(
+                      appPID: preview.app.processIdentifier,
+                      windowID: windowID
+                  )],
+                  entry.size == preview.bounds.size,
+                  let tile = tilesByWindowID[windowID] else { continue }
+            tile.updateImage(entry.image)
+            loadedThumbnailWindowIDs.insert(windowID)
+        }
+    }
+
+    private func cacheThumbnail(_ image: NSImage, for windowID: CGWindowID, appPID: pid_t, size: CGSize) {
+        thumbnailCache[ThumbnailCacheKey(appPID: appPID, windowID: windowID)] = ThumbnailCacheEntry(
+            image: image,
+            size: size,
+            expiresAt: Date().addingTimeInterval(Self.previewCacheLifetime)
+        )
+    }
+
     private func loadThumbnails(
         for previews: [DockWindowPreview],
         maxSize: CGSize,
@@ -1428,12 +1985,13 @@ private final class FinderDockPreviewController {
         appPID: pid_t,
         fingerprint: String
     ) {
-        let missing = previews.compactMap { preview -> (CGWindowID, PreviewTile)? in
+        applyCachedThumbnails(for: previews, tilesByWindowID: tilesByWindowID)
+        let missing = previews.compactMap { preview -> (windowID: CGWindowID, tile: PreviewTile, isMinimized: Bool, size: CGSize)? in
             guard let windowID = preview.windowID,
                   !loadedThumbnailWindowIDs.contains(windowID),
                   !loadingThumbnailWindowIDs.contains(windowID),
                   let tile = tilesByWindowID[windowID] else { return nil }
-            return (windowID, tile)
+            return (windowID, tile, preview.isMinimized, preview.bounds.size)
         }
         guard !missing.isEmpty else { return }
         guard PermissionManager.shared.checkScreenRecordingPermission() else {
@@ -1444,29 +2002,109 @@ private final class FinderDockPreviewController {
             return
         }
 
-        loadingThumbnailWindowIDs.formUnion(missing.map(\.0))
+        loadingThumbnailWindowIDs.formUnion(missing.map(\.windowID))
         thumbnailTask = Task { [weak self] in
             guard let self else { return }
-            let windowIDs = missing.map(\.0)
+            let windowIDs = missing.map(\.windowID)
+            var fastWindowIDs = Set<CGWindowID>()
+            let visibleRequests = missing.filter { !$0.isMinimized }
+            for batchStart in stride(
+                from: 0,
+                to: visibleRequests.count,
+                by: Self.thumbnailCaptureConcurrency
+            ) {
+                guard !Task.isCancelled else { return }
+                let batchEnd = min(batchStart + Self.thumbnailCaptureConcurrency, visibleRequests.count)
+                let batch = visibleRequests[batchStart..<batchEnd]
+                await withTaskGroup(of: ThumbnailCaptureResult.self) { group in
+                    for request in batch {
+                        let windowID = request.windowID
+                        group.addTask(priority: .userInitiated) {
+                            guard !Task.isCancelled else {
+                                return ThumbnailCaptureResult(windowID: windowID, image: nil)
+                            }
+                            let image = Self.captureVisibleThumbnail(windowID: windowID, maxSize: maxSize)
+                            return ThumbnailCaptureResult(windowID: windowID, image: image)
+                        }
+                    }
+                    for await result in group {
+                        guard !Task.isCancelled else {
+                            group.cancelAll()
+                            return
+                        }
+                        guard let image = result.image,
+                              let request = missing.first(where: { $0.windowID == result.windowID }) else { continue }
+                        fastWindowIDs.insert(result.windowID)
+                        await MainActor.run {
+                            guard self.previewAppPID == appPID,
+                                  self.lastPreviewFingerprint == fingerprint else { return }
+                            self.loadedThumbnailWindowIDs.insert(result.windowID)
+                            self.loadingThumbnailWindowIDs.remove(result.windowID)
+                            self.cacheThumbnail(image, for: result.windowID, appPID: appPID, size: request.size)
+                            request.tile.updateImage(image)
+                        }
+                    }
+                }
+            }
+            guard !Task.isCancelled else { return }
+
+            let unresolved = missing.filter { !fastWindowIDs.contains($0.windowID) }
+            guard !unresolved.isEmpty else { return }
             guard #available(macOS 14.0, *) else {
                 await MainActor.run {
-                    self.loadingThumbnailWindowIDs.subtract(windowIDs)
+                    self.loadingThumbnailWindowIDs.subtract(unresolved.map(\.windowID))
                 }
                 return
             }
             do {
-                let content = try await SCShareableContent.current
-                let captureWindowsByID = Dictionary(uniqueKeysWithValues: content.windows.map { ($0.windowID, $0) })
-                for (windowID, tile) in missing {
+                var content = try await self.loadShareableContent(forceRefresh: false)
+                try Task.checkCancellation()
+                let unresolvedWindowIDs = Set(unresolved.map(\.windowID))
+                var captureWindowsByID = Self.captureWindowsByID(unresolvedWindowIDs, from: content)
+                if unresolved.contains(where: { captureWindowsByID[$0.windowID] == nil }) {
+                    content = try await self.loadShareableContent(forceRefresh: true)
+                    try Task.checkCancellation()
+                    captureWindowsByID = Self.captureWindowsByID(unresolvedWindowIDs, from: content)
+                }
+                for batchStart in stride(
+                    from: 0,
+                    to: unresolved.count,
+                    by: Self.thumbnailCaptureConcurrency
+                ) {
                     guard !Task.isCancelled else { return }
-                    guard let screenCaptureWindow = captureWindowsByID[windowID],
-                          let image = try? await self.captureThumbnail(for: screenCaptureWindow, maxSize: maxSize) else { continue }
-                    await MainActor.run {
-                        guard self.previewAppPID == appPID,
-                              self.lastPreviewFingerprint == fingerprint else { return }
-                        self.loadedThumbnailWindowIDs.insert(windowID)
-                        self.loadingThumbnailWindowIDs.remove(windowID)
-                        tile.updateImage(image)
+                    let batchEnd = min(batchStart + Self.thumbnailCaptureConcurrency, unresolved.count)
+                    let batch = unresolved[batchStart..<batchEnd]
+                    await withTaskGroup(of: ThumbnailCaptureResult.self) { group in
+                        for request in batch {
+                            let windowID = request.windowID
+                            guard let screenCaptureWindow = captureWindowsByID[windowID] else { continue }
+                            group.addTask(priority: .userInitiated) {
+                                guard !Task.isCancelled else {
+                                    return ThumbnailCaptureResult(windowID: windowID, image: nil)
+                                }
+                                let image = try? await Self.captureThumbnail(
+                                    for: screenCaptureWindow,
+                                    maxSize: maxSize
+                                )
+                                return ThumbnailCaptureResult(windowID: windowID, image: image)
+                            }
+                        }
+                        for await result in group {
+                            guard !Task.isCancelled else {
+                                group.cancelAll()
+                                return
+                            }
+                            guard let image = result.image,
+                                  let request = unresolved.first(where: { $0.windowID == result.windowID }) else { continue }
+                            await MainActor.run {
+                                guard self.previewAppPID == appPID,
+                                      self.lastPreviewFingerprint == fingerprint else { return }
+                                self.loadedThumbnailWindowIDs.insert(result.windowID)
+                                self.loadingThumbnailWindowIDs.remove(result.windowID)
+                                self.cacheThumbnail(image, for: result.windowID, appPID: appPID, size: request.size)
+                                request.tile.updateImage(image)
+                            }
+                        }
                     }
                 }
             } catch {
@@ -1480,7 +2118,55 @@ private final class FinderDockPreviewController {
     }
 
     @available(macOS 14.0, *)
-    private func captureThumbnail(for screenCaptureWindow: SCWindow, maxSize: CGSize) async throws -> NSImage {
+    private static func captureWindowsByID(
+        _ windowIDs: Set<CGWindowID>,
+        from content: SCShareableContent
+    ) -> [CGWindowID: SCWindow] {
+        var matches: [CGWindowID: SCWindow] = [:]
+        matches.reserveCapacity(windowIDs.count)
+        for window in content.windows where windowIDs.contains(window.windowID) {
+            matches[window.windowID] = window
+            if matches.count == windowIDs.count { break }
+        }
+        return matches
+    }
+
+    private static func captureVisibleThumbnail(windowID: CGWindowID, maxSize: CGSize) -> NSImage? {
+        guard let source = CGWindowListCreateImage(
+            .null,
+            .optionIncludingWindow,
+            windowID,
+            [.boundsIgnoreFraming, .bestResolution]
+        ) else { return nil }
+
+        let scale = min(
+            maxSize.width / CGFloat(source.width),
+            maxSize.height / CGFloat(source.height),
+            1
+        )
+        let size = CGSize(
+            width: max(1, CGFloat(source.width) * scale),
+            height: max(1, CGFloat(source.height) * scale)
+        )
+        let pixelWidth = max(1, Int(size.width * 2))
+        let pixelHeight = max(1, Int(size.height * 2))
+        guard let context = CGContext(
+            data: nil,
+            width: pixelWidth,
+            height: pixelHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(source, in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+        guard let thumbnail = context.makeImage() else { return nil }
+        return NSImage(cgImage: thumbnail, size: size)
+    }
+
+    @available(macOS 14.0, *)
+    private static func captureThumbnail(for screenCaptureWindow: SCWindow, maxSize: CGSize) async throws -> NSImage {
         let sourceSize = screenCaptureWindow.frame.size
         let scale = min(
             maxSize.width / max(sourceSize.width, 1),
@@ -1492,6 +2178,8 @@ private final class FinderDockPreviewController {
         configuration.width = max(1, Int(targetSize.width * 2))
         configuration.height = max(1, Int(targetSize.height * 2))
         configuration.showsCursor = false
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        configuration.ignoreShadowsSingleWindow = true
 
         let filter = SCContentFilter(desktopIndependentWindow: screenCaptureWindow)
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
@@ -1624,6 +2312,51 @@ private final class FinderDockPreviewController {
         return magnification ? max(tileSize, largeSize) : tileSize
     }
 
+    // Generous hover zone: covers the gap between the Dock and the preview
+    // panel so moving the pointer up into a thumbnail does not dismiss it.
+    private func dockProximityContains(_ point: CGPoint) -> Bool {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else {
+            return false
+        }
+        let frame = screen.frame
+        let margin = max(96, dockMaximumIconSize() + 48)
+        switch dockOrientation() {
+        case "left":
+            return point.x <= frame.minX + margin
+        case "right":
+            return point.x >= frame.maxX - margin
+        default:
+            return point.y <= frame.minY + margin
+        }
+    }
+
+    // Narrow strip where Dock icons actually live. Used only to skip the AX
+    // hit-test for mouse-downs elsewhere (including clicks inside the preview
+    // panel, which must reach the PreviewTile controls).
+    private func dockClickStripContains(_ point: CGPoint) -> Bool {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else {
+            return false
+        }
+        let frame = screen.frame
+        let visible = screen.visibleFrame
+        let autoHide = (CFPreferencesCopyAppValue(
+            "autohide" as CFString,
+            "com.apple.dock" as CFString
+        ) as? NSNumber)?.boolValue ?? false
+        let margin = max(96, dockMaximumIconSize() + 48)
+        switch dockOrientation() {
+        case "left":
+            let edge = autoHide ? frame.minX + margin : visible.minX + 2
+            return point.x <= edge
+        case "right":
+            let edge = autoHide ? frame.maxX - margin : visible.maxX - 2
+            return point.x >= edge
+        default:
+            let edge = autoHide ? frame.minY + margin : visible.minY + 2
+            return point.y <= edge
+        }
+    }
+
     private func dockPreferenceNumber(_ key: String) -> CGFloat? {
         guard let number = CFPreferencesCopyAppValue(
             key as CFString,
@@ -1674,7 +2407,12 @@ private final class FinderKeyActionController {
     private var lastShiftDown = Date.distantPast
 
     func setEnabled(_ enabled: Bool) {
-        enabled ? start() : stop()
+        if enabled {
+            start()
+        } else {
+            FinderFileCutController.shared.reset()
+            stop()
+        }
     }
 
     private func start() {
@@ -1755,7 +2493,9 @@ private final class FinderKeyActionController {
                 return
             }
             let settings = AppSettings.shared
-            guard settings.finderDeleteToTrashEnabled || settings.finderDoubleShiftCopyNamesEnabled else {
+            guard settings.finderDeleteToTrashEnabled
+                    || settings.finderDoubleShiftCopyNamesEnabled
+                    || settings.fileCutEnabled else {
                 self.stop()
                 return
             }
@@ -1773,10 +2513,17 @@ private final class FinderKeyActionController {
     }
 
     private func handle(type: CGEventType, event: CGEvent) -> Bool {
-        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return false }
+        guard let frontApp = NSWorkspace.shared.frontmostApplication,
+              frontApp.bundleIdentifier == "com.apple.finder" else { return false }
 
+        let finderPID = frontApp.processIdentifier
         let settings = AppSettings.shared
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+
+        if type == .keyDown,
+           FinderFileCutController.shared.handleKeyDown(event, finderPID: finderPID) {
+            return true
+        }
 
         if type == .keyDown,
            settings.finderDeleteToTrashEnabled,

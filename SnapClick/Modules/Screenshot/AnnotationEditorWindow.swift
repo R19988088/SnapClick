@@ -555,6 +555,10 @@ class AnnotationEditorWindow: NSWindow, AnnotationCanvasDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 {
+            canvas.resetViewRotation()
+            return
+        }
         // ⌘Z 撤销
         if event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "z" {
             if event.modifierFlags.contains(.shift) {

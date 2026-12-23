@@ -32,5 +32,18 @@
 	<string>NSApplication</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>SnapClick 需要屏幕录制权限以实现截图、录屏和取色功能</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>SnapClick Launcher Item</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.snapclick.launcher-item</string>
+		</dict>
+	</array>
 </dict>
 </plist>

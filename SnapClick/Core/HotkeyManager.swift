@@ -25,9 +25,27 @@ final class HotkeyManager: ObservableObject {
     }
     
     private var registeredHotkeys: [HotkeyDefinition] = []
+    private var reloadTask: Task<Void, Never>?
     
     private init() {
-        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        // 快捷键开关或组合键变化后即时重建注册表，无需重启应用。
+        NotificationCenter.default.addObserver(
+            forName: .hotkeySettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.scheduleReload()
+            }
+        }
+    }
+
+    /// 连续修改（如复位全部快捷键）时合并为一次重建。
+    private func scheduleReload() {
+        reloadTask?.cancel()
+        reloadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            guard !Task.isCancelled else { return }
             self?.registerAll()
         }
     }
@@ -40,7 +58,7 @@ final class HotkeyManager: ObservableObject {
         
         let settings = AppSettings.shared
         
-        register(settings.hotkeyAreaScreenshot, name: "区域截图") {
+        register(settings.hotkeyAreaScreenshot, name: "区域截图", enabled: settings.hotkeyAreaScreenshotEnabled) {
             Task {
                 do {
                     try await ScreenCaptureEngine.shared.captureArea()
@@ -50,7 +68,7 @@ final class HotkeyManager: ObservableObject {
             }
         }
 
-        register(settings.hotkeyWindowScreenshot, name: "窗口截图") {
+        register(settings.hotkeyWindowScreenshot, name: "窗口截图", enabled: settings.hotkeyWindowScreenshotEnabled) {
             Task {
                 do {
                     try await ScreenCaptureEngine.shared.captureWindow()
@@ -60,11 +78,11 @@ final class HotkeyManager: ObservableObject {
             }
         }
 
-        register(settings.hotkeyColorPicker, name: "屏幕取色") {
+        register(settings.hotkeyColorPicker, name: "屏幕取色", enabled: settings.hotkeyColorPickerEnabled) {
             ColorPickerEngine.shared.startPicking()
         }
 
-        register(settings.hotkeyLongScreenshot, name: "长截图") {
+        register(settings.hotkeyLongScreenshot, name: "长截图", enabled: settings.hotkeyLongScreenshotEnabled) {
             Task {
                 do {
                     try await ScreenCaptureEngine.shared.captureLongScreenshot()
@@ -73,7 +91,7 @@ final class HotkeyManager: ObservableObject {
                 }
             }
         }
-        register(settings.hotkeyPin, name: "剪贴板贴图") {
+        register(settings.hotkeyPin, name: "剪贴板贴图", enabled: settings.hotkeyPinEnabled) {
             if let image = NSImage(pasteboard: NSPasteboard.general) {
                 PinWindowManager.shared.pin(image: image)
             } else {
@@ -87,7 +105,7 @@ final class HotkeyManager: ObservableObject {
             }
         }
         
-        register(settings.hotkeyRecordArea, name: "区域录屏") {
+        register(settings.hotkeyRecordArea, name: "区域录屏", enabled: settings.hotkeyRecordAreaEnabled) {
             Task { @MainActor in
                 do {
                     try await ScreenRecordingEngine.shared.startAreaRecording()
@@ -97,7 +115,7 @@ final class HotkeyManager: ObservableObject {
             }
         }
         
-        register(settings.hotkeyRecordScreen, name: "全屏录屏") {
+        register(settings.hotkeyRecordScreen, name: "全屏录屏", enabled: settings.hotkeyRecordScreenEnabled) {
             Task { @MainActor in
                 do {
                     try await ScreenRecordingEngine.shared.startFullScreenRecording()
@@ -107,7 +125,7 @@ final class HotkeyManager: ObservableObject {
             }
         }
         
-        register(settings.hotkeyStopRecording, name: "停止录制") {
+        register(settings.hotkeyStopRecording, name: "停止录制", enabled: settings.hotkeyStopRecordingEnabled) {
             Task { @MainActor in
                 guard ScreenRecordingEngine.shared.isRecording else { return }
                 do {
@@ -127,8 +145,9 @@ final class HotkeyManager: ObservableObject {
     
     // MARK: - 快捷键解析与添加
     
-    private func register(_ hotkeyStr: String, name: String, action: @escaping () -> Void) {
-        guard let (modifiers, keyCode) = parseHotkey(hotkeyStr) else {
+    private func register(_ hotkeyStr: String, name: String, enabled: Bool = true, action: @escaping () -> Void) {
+        guard enabled else { return }
+        guard let (modifiers, keyCode) = HotkeyParser.parse(hotkeyStr) else {
             print("无法解析快捷键: \(hotkeyStr) (\(name))")
             return
         }
@@ -274,46 +293,4 @@ final class HotkeyManager: ObservableObject {
         return cmd && ctrl && opt && shift
     }
     
-    /// 解析快捷键文本，例如 "ctrl+shift+a"
-    private func parseHotkey(_ str: String) -> (CGEventFlags, CGKeyCode)? {
-        let sanitized = str.lowercased().replacingOccurrences(of: "+", with: " ")
-        let parts = sanitized.split(separator: " ").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard !parts.isEmpty else { return nil }
-        
-        var flags = CGEventFlags()
-        var charKey: String?
-        
-        for part in parts {
-            switch part {
-            case "ctrl", "control", "⌃":
-                flags.insert(.maskControl)
-            case "shift", "⇧":
-                flags.insert(.maskShift)
-            case "alt", "option", "opt", "⌥":
-                flags.insert(.maskAlternate)
-            case "cmd", "command", "⌘":
-                flags.insert(.maskCommand)
-            default:
-                charKey = part
-            }
-        }
-        
-        guard let key = charKey, let keyCode = keyCodeMap[key] else {
-            return nil
-        }
-        
-        return (flags, keyCode)
-    }
-    
-    // 基础 ANSI 键值映射
-    private var keyCodeMap: [String: CGKeyCode] = [
-        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
-        "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
-        "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29,
-        "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
-        "space": 49, "esc": 53, "escape": 53,
-        "enter": 36, "tab": 48,
-        "↑": 126, "↓": 125, "←": 123, "→": 124,
-        "-": 27, "=": 24, "[": 33, "]": 30, "\\": 42, ";": 41, "'": 39, ",": 43, ".": 47, "/": 44, "`": 50
-    ]
 }

@@ -16,6 +16,7 @@ final class StatusBarController: NSObject {
     private var recordingTimer: Timer?
     private var flashState: Bool = false
     private var isMenuOpen = false
+    private var audioCompatibilityItem: NSMenuItem?
 
     // MARK: 初始化
 
@@ -78,7 +79,19 @@ final class StatusBarController: NSObject {
         menu.autoenablesItems = false
         let settings = AppSettings.shared
 
-        func parse(_ str: String) -> (shortcut: String, modifiers: NSEvent.ModifierFlags) {
+        let launcherItem = makeItem(
+            title: "启动器".localized,
+            symbolName: "square.grid.3x3",
+            shortcut: "",
+            modifiers: [],
+            action: #selector(openLauncher)
+        )
+        menu.addItem(launcherItem)
+        menu.addItem(.separator())
+
+        func parse(_ str: String, enabled: Bool = true) -> (shortcut: String, modifiers: NSEvent.ModifierFlags) {
+            // 快捷键关闭时菜单项照常可用，只是不再显示按键提示，避免误导。
+            guard enabled else { return ("", []) }
             let sanitized = str.lowercased().replacingOccurrences(of: "+", with: " ")
             let parts = sanitized.split(separator: " ").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             var modifiers: NSEvent.ModifierFlags = []
@@ -108,7 +121,7 @@ final class StatusBarController: NSObject {
         }
 
         // ── 截图组 ──────────────────────────────────────────────
-        let areaT = parse(settings.hotkeyAreaScreenshot)
+        let areaT = parse(settings.hotkeyAreaScreenshot, enabled: settings.hotkeyAreaScreenshotEnabled)
         let areaItem = makeItem(
             title: "区域截图".localized,
             symbolName: "crop",
@@ -118,7 +131,7 @@ final class StatusBarController: NSObject {
         )
         menu.addItem(areaItem)
 
-        let windowT = parse(settings.hotkeyWindowScreenshot)
+        let windowT = parse(settings.hotkeyWindowScreenshot, enabled: settings.hotkeyWindowScreenshotEnabled)
         let windowItem = makeItem(
             title: "窗口截图".localized,
             symbolName: "macwindow.badge.plus",
@@ -128,7 +141,7 @@ final class StatusBarController: NSObject {
         )
         menu.addItem(windowItem)
 
-        let longT = parse(settings.hotkeyLongScreenshot)
+        let longT = parse(settings.hotkeyLongScreenshot, enabled: settings.hotkeyLongScreenshotEnabled)
         let longItem = makeItem(
             title: "长截图".localized,
             symbolName: "arrow.up.and.down",
@@ -141,7 +154,7 @@ final class StatusBarController: NSObject {
         menu.addItem(.separator())
 
         // ── 屏幕录制组 ───────────────────────────────────────────
-        let recAreaT = parse(settings.hotkeyRecordArea)
+        let recAreaT = parse(settings.hotkeyRecordArea, enabled: settings.hotkeyRecordAreaEnabled)
         let recAreaItem = makeItem(
             title: "选区录制".localized,
             symbolName: "record.circle",
@@ -151,7 +164,7 @@ final class StatusBarController: NSObject {
         )
         menu.addItem(recAreaItem)
 
-        let recScreenT = parse(settings.hotkeyRecordScreen)
+        let recScreenT = parse(settings.hotkeyRecordScreen, enabled: settings.hotkeyRecordScreenEnabled)
         let recScreenItem = makeItem(
             title: "全屏录制".localized,
             symbolName: "display",
@@ -173,7 +186,7 @@ final class StatusBarController: NSObject {
         menu.addItem(.separator())
 
         // ── 取色 & 贴图 ─────────────────────────────────────────
-        let colorT = parse(settings.hotkeyColorPicker)
+        let colorT = parse(settings.hotkeyColorPicker, enabled: settings.hotkeyColorPickerEnabled)
         let colorItem = makeItem(
             title: "屏幕取色".localized,
             symbolName: "eyedropper",
@@ -183,7 +196,7 @@ final class StatusBarController: NSObject {
         )
         menu.addItem(colorItem)
 
-        let pinT = parse(settings.hotkeyPin)
+        let pinT = parse(settings.hotkeyPin, enabled: settings.hotkeyPinEnabled)
         let pinItem = makeItem(
             title: "贴图".localized,
             symbolName: "pin",
@@ -204,6 +217,17 @@ final class StatusBarController: NSObject {
             action: #selector(openSettings)
         )
         menu.addItem(settingsItem)
+
+        let audioItem = makeItem(
+            title: "音频兼容".localized,
+            symbolName: "speaker.wave.2",
+            shortcut: "",
+            modifiers: [],
+            action: #selector(toggleAudioCompatibility)
+        )
+        audioCompatibilityItem = audioItem
+        updateAudioCompatibilityItem()
+        menu.addItem(audioItem)
 
         menu.addItem(.separator())
 
@@ -308,6 +332,30 @@ final class StatusBarController: NSObject {
     @objc private func openSettings() {
         print("[诊断] StatusBar openSettings 被点击, appDelegate = \(String(describing: appDelegate))")
         appDelegate?.openSettings()
+    }
+
+    @objc private func toggleAudioCompatibility() {
+        let controller = SoftwareVolumeController.shared
+        guard controller.isSupported else { return }
+        if controller.isEnabled {
+            controller.disable()
+        } else {
+            controller.installAndEnable()
+        }
+        updateAudioCompatibilityItem()
+    }
+
+    private func updateAudioCompatibilityItem() {
+        let controller = SoftwareVolumeController.shared
+        audioCompatibilityItem?.state = controller.isEnabled ? .on : .off
+        audioCompatibilityItem?.isEnabled = controller.isSupported &&
+            controller.state != .installing &&
+            controller.state != .starting &&
+            controller.state != .uninstalling
+    }
+
+    @objc private func openLauncher() {
+        appDelegate?.openLauncher()
     }
 
     @objc private func recordArea() {
@@ -549,6 +597,7 @@ final class StatusBarController: NSObject {
 extension StatusBarController: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         isMenuOpen = true
+        updateAudioCompatibilityItem()
         if ScreenRecordingEngine.shared.isRecording {
             setupRecordingMenu()
         }

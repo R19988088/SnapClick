@@ -30,6 +30,10 @@ final class WindowShakeController {
     private var recognizer = WindowShakeRecognizer()
     private var restoreSession: RestoreSession?
     private var elevatedWindow: (windowID: CGWindowID, element: AXUIElement, originalLevel: Int32)?
+    private let windowProbeQueue = DispatchQueue(label: "com.snapclick.window-shake-probe", qos: .userInteractive)
+    private var probeGeneration = 0
+    private var probeInFlight = false
+    private var latestDrag: (point: CGPoint, timestamp: TimeInterval)?
 
     func start() {
         guard eventTap == nil else { return }
@@ -129,6 +133,9 @@ final class WindowShakeController {
             draggedWindow = nil
             draggedWindowID = nil
             recognizer = WindowShakeRecognizer()
+            probeGeneration &+= 1
+            probeInFlight = false
+            latestDrag = nil
         case .leftMouseDragged:
             handleMouseDragged(point: event.location, timestamp: timestamp)
         case .leftMouseUp:
@@ -141,18 +148,45 @@ final class WindowShakeController {
 
     private func handleMouseDragged(point: CGPoint, timestamp: TimeInterval) {
         guard let mouseDownState else { return }
+        latestDrag = (point, timestamp)
 
         if draggedWindow == nil {
+            if probeInFlight { return }
             guard hypot(point.x - mouseDownState.point.x, point.y - mouseDownState.point.y) >= 4 else { return }
-            guard let window = standardWindow(at: point),
-                  let windowID = windowID(for: window),
-                  titleBarBounds(for: window)?.contains(point) == true else {
-                clearGesture()
-                return
+            // Accessibility hit-testing and title-bar inspection can block for
+            // hundreds of milliseconds when the window under the pointer does
+            // not answer AX promptly (for example canvas/drawing apps). Never
+            // run them inside the event-tap callback: probe on a background
+            // queue and replay the collected drag once a title bar is confirmed.
+            let generation = probeGeneration
+            let probePoint = point
+            let probeTimestamp = timestamp
+            probeInFlight = true
+            windowProbeQueue.async { [weak self] in
+                guard let self else { return }
+                let window = self.standardWindow(at: probePoint)
+                let windowID = window.flatMap { self.windowID(for: $0) }
+                let isTitleBar = window.flatMap { self.titleBarBounds(for: $0)?.contains(probePoint) == true } ?? false
+                DispatchQueue.main.async { [weak self] in
+                    guard let self,
+                          self.probeGeneration == generation,
+                          self.mouseDownState?.timestamp == mouseDownState.timestamp,
+                          self.draggedWindow == nil else { return }
+                    self.probeInFlight = false
+                    guard isTitleBar, let window, let windowID else {
+                        self.clearGesture()
+                        return
+                    }
+                    self.draggedWindow = window
+                    self.draggedWindowID = windowID
+                    self.recognizer.begin(at: mouseDownState.point, timestamp: mouseDownState.timestamp)
+                    if let latest = self.latestDrag, latest.timestamp > probeTimestamp,
+                       self.recognizer.update(to: latest.point, timestamp: latest.timestamp) {
+                        self.performShake(keptWindow: window, keptWindowID: windowID)
+                    }
+                }
             }
-            draggedWindow = window
-            draggedWindowID = windowID
-            recognizer.begin(at: mouseDownState.point, timestamp: mouseDownState.timestamp)
+            return
         }
 
         guard let draggedWindow, let draggedWindowID else { return }
@@ -166,6 +200,9 @@ final class WindowShakeController {
         draggedWindow = nil
         draggedWindowID = nil
         recognizer = WindowShakeRecognizer()
+        probeGeneration &+= 1
+        probeInFlight = false
+        latestDrag = nil
     }
 
     private func performShake(keptWindow: AXUIElement, keptWindowID: CGWindowID) {

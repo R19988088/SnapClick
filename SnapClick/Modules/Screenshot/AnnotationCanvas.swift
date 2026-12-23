@@ -6,18 +6,28 @@ import AppKit
 import CoreGraphics
 import CoreImage
 
+private enum HighlightRendering {
+    static let highlightWhiteIntensity: CGFloat = 0.9
+    static let highlightBlurRadius: CGFloat = 2.0
+    static let highlightEdgeFeather: CGFloat = 3.0
+}
+
 extension NSImage {
     func reducedContrastImage() -> NSImage? {
-        guard let cgImage = cgImage(forProposedRect: nil, context: nil, hints: nil),
-              let filter = CIFilter(name: "CIColorControls") else { return nil }
+        guard let cgImage = cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
 
         let input = CIImage(cgImage: cgImage)
-        filter.setValue(input, forKey: kCIInputImageKey)
-        filter.setValue(0.8, forKey: kCIInputContrastKey)
-        filter.setValue(0.8, forKey: kCIInputSaturationKey)
+        let blurred = input.clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [
+                kCIInputRadiusKey: HighlightRendering.highlightBlurRadius
+            ])
+            .cropped(to: input.extent)
+        let white = CIImage(
+            color: CIColor(red: 1, green: 1, blue: 1, alpha: HighlightRendering.highlightWhiteIntensity)
+        ).cropped(to: input.extent)
+        let output = white.composited(over: blurred)
 
-        guard let output = filter.outputImage,
-              let outputCGImage = sharedScreenshotCIContext.createCGImage(output, from: input.extent) else {
+        guard let outputCGImage = sharedScreenshotCIContext.createCGImage(output, from: input.extent) else {
             return nil
         }
 
@@ -33,6 +43,11 @@ protocol AnnotationCanvasDelegate: AnyObject {
 
 // MARK: - 标注画布
 class AnnotationCanvas: NSView {
+
+    private enum ViewTransformGestureMode {
+        case rotation
+        case scale
+    }
 
     // MARK: - 委托
     weak var delegate: AnnotationCanvasDelegate?
@@ -65,8 +80,14 @@ class AnnotationCanvas: NSView {
     private var currentDrawing: AnnotationItem?         // 正在绘制的标注
     private var textEditing:    Bool = false            // 是否正在编辑文字
     private var inputStabilizer = AnnotationInputStabilizer()
+    private var liveStrokeRenderer: AnnotationLiveStrokeRenderer?
     private var isTabletPenStroke = false
     private var previousMouseCoalescingEnabled: Bool?
+    private(set) var viewScale: CGFloat = 1.0
+    private(set) var viewRotation: CGFloat = 0.0
+    private var viewTransformDragPoint: CGPoint?
+    private var viewTransformGestureMode: ViewTransformGestureMode?
+    private var scrollTransformGestureMode: ViewTransformGestureMode?
 
     // MARK: - 文字输入框
     private var textField: NSTextField?
@@ -90,6 +111,10 @@ class AnnotationCanvas: NSView {
     private func setup() {
         wantsLayer   = true
         layer?.backgroundColor = NSColor.white.cgColor
+        liveStrokeRenderer = AnnotationLiveStrokeRenderer()
+        if let liveStrokeRenderer {
+            layer?.addSublayer(liveStrokeRenderer.layer)
+        }
 
         // 添加文字输入跟踪区域
         let tracking = NSTrackingArea(
@@ -105,6 +130,11 @@ class AnnotationCanvas: NSView {
             name: NSApplication.didResignActiveNotification,
             object: NSApplication.shared
         )
+    }
+
+    override func layout() {
+        super.layout()
+        liveStrokeRenderer?.configure(frame: bounds, scale: backingScaleFactor)
     }
 
     func selectTool(_ tool: AnnotationToolType) {
@@ -175,6 +205,7 @@ class AnnotationCanvas: NSView {
         )
     }
 
+
     // MARK: - 首响应者
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped:             Bool { true }  // 使用从上到下坐标系
@@ -201,7 +232,8 @@ class AnnotationCanvas: NSView {
         }
 
         // 4. 绘制正在进行的标注（实时预览）
-        if let current = currentDrawing {
+        if let current = currentDrawing,
+           current.type != .pen || liveStrokeRenderer?.isActive != true {
             drawAnnotationItem(current, in: context)
         }
     }
@@ -211,23 +243,9 @@ class AnnotationCanvas: NSView {
         let highlightItems = items.filter { $0.type == .highlight }
             + (currentDrawing.map { [$0] } ?? []).filter { $0.type == .highlight }
 
-        guard !highlightItems.isEmpty,
-              let reducedImage = cachedReducedContrastImage() else { return }
-
-        context.saveGState()
-
-        let maskPath = CGMutablePath()
-        maskPath.addRect(bounds)
-        for item in highlightItems {
-            let rect = item.normalizedRect
-            if rect.width > 1 && rect.height > 1 {
-                maskPath.addRect(rect)
-            }
-        }
-        context.addPath(maskPath)
-        context.clip(using: .evenOdd)
-        reducedImage.draw(in: bounds)
-        context.restoreGState()
+        let rects = highlightItems.map(\.normalizedRect).filter { $0.width > 1 && $0.height > 1 }
+        guard !rects.isEmpty, let image = highlightCompositeImage(highlightRects: rects) else { return }
+        image.draw(in: bounds)
     }
 
     private func cachedReducedContrastImage() -> NSImage? {
@@ -237,6 +255,57 @@ class AnnotationCanvas: NSView {
         didBuildReducedContrastImage = true
         reducedContrastImageCache = baseImage?.reducedContrastImage()
         return reducedContrastImageCache
+    }
+
+    private func highlightCompositeImage(highlightRects: [CGRect]) -> NSImage? {
+        guard let baseCGImage = baseImage?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let reducedCGImage = cachedReducedContrastImage()?.cgImage(
+                forProposedRect: nil,
+                context: nil,
+                hints: nil
+              ) else { return nil }
+
+        let width = baseCGImage.width
+        let height = baseCGImage.height
+        let bytesPerRow = width
+        var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
+        guard let maskContext = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else { return nil }
+
+        maskContext.setFillColor(gray: 1, alpha: 1)
+        let scaleX = CGFloat(width) / max(bounds.width, 1)
+        let scaleY = CGFloat(height) / max(bounds.height, 1)
+        for rect in highlightRects {
+            maskContext.fill(CGRect(
+                x: rect.minX * scaleX,
+                y: CGFloat(height) - rect.maxY * scaleY,
+                width: rect.width * scaleX,
+                height: rect.height * scaleY
+            ))
+        }
+        guard let maskCGImage = maskContext.makeImage() else { return nil }
+
+        let extent = CGRect(x: 0, y: 0, width: width, height: height)
+        let mask = CIImage(cgImage: maskCGImage)
+            .clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [
+                kCIInputRadiusKey: HighlightRendering.highlightEdgeFeather * max(scaleX, scaleY)
+            ])
+            .cropped(to: extent)
+        guard let blend = CIFilter(name: "CIBlendWithMask") else { return nil }
+        blend.setValue(CIImage(cgImage: baseCGImage), forKey: kCIInputImageKey)
+        blend.setValue(CIImage(cgImage: reducedCGImage), forKey: kCIInputBackgroundImageKey)
+        blend.setValue(mask, forKey: kCIInputMaskImageKey)
+        guard let output = blend.outputImage,
+              let outputCGImage = sharedScreenshotCIContext.createCGImage(output, from: extent) else { return nil }
+        return NSImage(cgImage: outputCGImage, size: bounds.size)
     }
 
     // MARK: - 单个标注绘制分派
@@ -420,6 +489,11 @@ class AnnotationCanvas: NSView {
 
     // MARK: - 鼠标事件
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.shift) {
+            viewTransformDragPoint = convert(event.locationInWindow, from: nil)
+            viewTransformGestureMode = nil
+            return
+        }
         if currentTool == .drag {
             nextResponder?.mouseDown(with: event)
             return
@@ -485,42 +559,81 @@ class AnnotationCanvas: NSView {
             currentDrawing = item
             if currentTool == .pen, let point = item.points.last {
                 let width = item.pointLineWidths.last ?? item.lineWidth
-                setNeedsDisplay(CGRect(x: point.x, y: point.y, width: 0, height: 0)
-                    .insetBy(dx: -(width / 2 + 3), dy: -(width / 2 + 3)))
+                liveStrokeRenderer?.configure(frame: bounds, scale: backingScaleFactor)
+                liveStrokeRenderer?.begin(
+                    at: point,
+                    width: width,
+                    color: item.color,
+                    scale: backingScaleFactor
+                )
+                if liveStrokeRenderer?.isActive != true {
+                    setNeedsDisplay(CGRect(x: point.x, y: point.y, width: 0, height: 0)
+                        .insetBy(dx: -(width / 2 + 3), dy: -(width / 2 + 3)))
+                }
             }
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let previous = viewTransformDragPoint {
+            let current = convert(event.locationInWindow, from: nil)
+            let delta = CGPoint(x: current.x - previous.x, y: current.y - previous.y)
+            if viewTransformGestureMode == nil, hypot(delta.x, delta.y) >= 3 {
+                viewTransformGestureMode = abs(delta.x) >= abs(delta.y) ? .rotation : .scale
+            }
+            if viewTransformGestureMode == .rotation {
+                viewScale = 1.0
+                viewRotation += delta.x * 0.012
+                applyViewTransform()
+            } else if viewTransformGestureMode == .scale {
+                viewRotation = 0.0
+                setViewScale(factor: exp(-delta.y * 0.009))
+            }
+            viewTransformDragPoint = current
+            return
+        }
         if currentTool == .drag {
             nextResponder?.mouseDragged(with: event)
             return
         }
 
-        guard var drawing = currentDrawing else { return }
+        guard currentDrawing != nil else { return }
         let loc = convert(event.locationInWindow, from: nil)
 
-        if drawing.type.isPathBased {
-            let dirtyRect = appendPathPoint(loc, event: event, to: &drawing)
-            currentDrawing = drawing
-            if let dirtyRect {
+        if currentDrawing!.type.isPathBased {
+            let firstNewPoint = currentDrawing!.points.count
+            let dirtyRect = appendPathPoint(loc, event: event, to: &currentDrawing!)
+            if currentDrawing!.type == .pen,
+               liveStrokeRenderer?.isActive == true,
+               firstNewPoint < currentDrawing!.points.count {
+                liveStrokeRenderer?.append(
+                    points: currentDrawing!.points[firstNewPoint...],
+                    widths: currentDrawing!.pointLineWidths[firstNewPoint...]
+                )
+            } else if let dirtyRect {
                 setNeedsDisplay(dirtyRect)
             }
             return
         } else {
-            drawing.endPoint = loc
+            currentDrawing!.endPoint = loc
         }
-        currentDrawing = drawing
         needsDisplay   = true
     }
 
     override func mouseUp(with event: NSEvent) {
+        if viewTransformDragPoint != nil {
+            viewTransformDragPoint = nil
+            viewTransformGestureMode = nil
+            return
+        }
         if currentTool == .drag {
             nextResponder?.mouseUp(with: event)
             return
         }
 
-        guard var drawing = currentDrawing else { return }
+        guard currentDrawing != nil else { return }
+        var drawing = currentDrawing!
+        currentDrawing = nil
         let loc = convert(event.locationInWindow, from: nil)
         defer {
             if drawing.type == .pen {
@@ -538,8 +651,6 @@ class AnnotationCanvas: NSView {
         } else {
             drawing.endPoint = loc
         }
-
-        currentDrawing = nil
 
         // 橡皮：移除与路径相交的标注
         if drawing.type == .eraser {
@@ -724,6 +835,68 @@ class AnnotationCanvas: NSView {
         return result
     }
 
+    override func scrollWheel(with event: NSEvent) {
+        guard event.modifierFlags.contains(.shift) else {
+            super.scrollWheel(with: event)
+            return
+        }
+        if event.phase == .began || scrollTransformGestureMode == nil {
+            scrollTransformGestureMode = abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY) ? .rotation : .scale
+        }
+        if scrollTransformGestureMode == .rotation {
+            viewScale = 1.0
+            viewRotation += event.scrollingDeltaX * 0.01
+            applyViewTransform()
+        } else {
+            viewRotation = 0.0
+            setViewScale(factor: exp(-event.scrollingDeltaY * 0.0018))
+        }
+        if event.phase == .ended || event.phase == .cancelled {
+            scrollTransformGestureMode = nil
+        }
+    }
+
+    func resetViewRotation() {
+        viewRotation = 0
+        applyViewTransform()
+    }
+
+    private func setViewScale(factor: CGFloat) {
+        viewScale = min(2.0, max(0.2, viewScale * factor))
+        applyViewTransform()
+    }
+
+    private func applyViewTransform() {
+        wantsLayer = true
+        layer?.setAffineTransform(
+            CGAffineTransform(rotationAngle: viewRotation).scaledBy(x: viewScale, y: viewScale)
+        )
+    }
+
+    func resizeFramePreservingAnnotations(to newFrame: CGRect) {
+        let offset = CGPoint(x: frame.minX - newFrame.minX, y: frame.minY - newFrame.minY)
+        guard frame != newFrame else { return }
+        frame = newFrame
+        translateAnnotations(by: offset)
+        needsDisplay = true
+    }
+
+    private func translateAnnotations(by offset: CGPoint) {
+        guard offset != .zero else { return }
+        func translated(_ item: AnnotationItem) -> AnnotationItem {
+            var item = item
+            item.startPoint.x += offset.x
+            item.startPoint.y += offset.y
+            item.endPoint.x += offset.x
+            item.endPoint.y += offset.y
+            item.points = item.points.map { CGPoint(x: $0.x + offset.x, y: $0.y + offset.y) }
+            return item
+        }
+        items = items.map(translated)
+        redoStack = redoStack.map(translated)
+        currentDrawing = currentDrawing.map(translated)
+    }
+
     // MARK: - 键盘事件（快捷键切换工具，由 AnnotationEditorWindow 处理）
     override func keyDown(with event: NSEvent) {
         // 文字编辑时不处理工具快捷键
@@ -852,6 +1025,7 @@ class AnnotationCanvas: NSView {
     }
 
     private func endTabletPenInput() {
+        liveStrokeRenderer?.end()
         inputStabilizer.cancel()
         isTabletPenStroke = false
         restoreMouseCoalescing()

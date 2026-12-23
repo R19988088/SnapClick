@@ -97,23 +97,39 @@ final class AppSettings: ObservableObject {
 
     /// 区域截图快捷键
     @AppStorage("hotkeyAreaScreenshot")
-    var hotkeyAreaScreenshot: String = "alt+a"
+    var hotkeyAreaScreenshot: String = "alt+a" {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
 
     /// 窗口截图快捷键
     @AppStorage("hotkeyWindowScreenshot")
-    var hotkeyWindowScreenshot: String = "ctrl+shift+w"
+    var hotkeyWindowScreenshot: String = "ctrl+shift+w" {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
 
     /// 长截图快捷键
     @AppStorage("hotkeyLongScreenshot")
-    var hotkeyLongScreenshot: String = "ctrl+shift+l"
+    var hotkeyLongScreenshot: String = "ctrl+shift+l" {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
 
     /// 屏幕取色快捷键
     @AppStorage("hotkeyColorPicker")
-    var hotkeyColorPicker: String = "ctrl+shift+c"
+    var hotkeyColorPicker: String = "ctrl+shift+c" {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
 
     /// 贴图快捷键
     @AppStorage("hotkeyPin")
-    var hotkeyPin: String = "ctrl+shift+p"
+    var hotkeyPin: String = "ctrl+shift+p" {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
+
+    /// 访达文件剪切快捷键（按下后标记待移动，⌘V 执行移动）
+    @AppStorage("fileCutHotkey")
+    var fileCutHotkey: String = "cmd+x" {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
 
     func resetHotkeys() {
         hotkeyAreaScreenshot = "alt+a"
@@ -124,6 +140,93 @@ final class AppSettings: ObservableObject {
         hotkeyRecordArea = "ctrl+shift+r"
         hotkeyRecordScreen = "ctrl+shift+f"
         hotkeyStopRecording = "ctrl+shift+s"
+        fileCutHotkey = "cmd+x"
+    }
+
+    // MARK: 快捷键启用开关
+    // 每个全局快捷键都可单独关闭；除区域截图（Alt+A）外默认关闭，
+    // 避免新装用户被大量全局组合键抢占系统按键。
+
+    @AppStorage("hotkeyAreaScreenshotEnabled")
+    var hotkeyAreaScreenshotEnabled: Bool = true {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
+
+    @AppStorage("hotkeyWindowScreenshotEnabled")
+    var hotkeyWindowScreenshotEnabled: Bool = false {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
+
+    @AppStorage("hotkeyLongScreenshotEnabled")
+    var hotkeyLongScreenshotEnabled: Bool = false {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
+
+    @AppStorage("hotkeyColorPickerEnabled")
+    var hotkeyColorPickerEnabled: Bool = false {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
+
+    @AppStorage("hotkeyPinEnabled")
+    var hotkeyPinEnabled: Bool = false {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
+
+    @AppStorage("hotkeyRecordAreaEnabled")
+    var hotkeyRecordAreaEnabled: Bool = false {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
+
+    @AppStorage("hotkeyRecordScreenEnabled")
+    var hotkeyRecordScreenEnabled: Bool = false {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
+
+    @AppStorage("hotkeyStopRecordingEnabled")
+    var hotkeyStopRecordingEnabled: Bool = false {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
+
+    @AppStorage("fileCutEnabled")
+    var fileCutEnabled: Bool = false {
+        didSet {
+            NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil)
+            NotificationCenter.default.post(name: .finderKeyActionsDidChange, object: nil)
+        }
+    }
+
+    // MARK: 鼠标平滑滚动
+
+    @AppStorage("smoothScrollEnabled")
+    var smoothScrollEnabled = false {
+        didSet { NotificationCenter.default.post(name: .smoothScrollSettingsDidChange, object: nil) }
+    }
+
+    @AppStorage("smoothScrollDistance")
+    var smoothScrollDistance = 22.0 {
+        didSet { NotificationCenter.default.post(name: .smoothScrollSettingsDidChange, object: nil) }
+    }
+
+    @AppStorage("smoothScrollDuration")
+    var smoothScrollDuration = 180.0 {
+        didSet { NotificationCenter.default.post(name: .smoothScrollSettingsDidChange, object: nil) }
+    }
+
+    @AppStorage("smoothScrollAcceleration")
+    var smoothScrollAcceleration = 0.7 {
+        didSet { NotificationCenter.default.post(name: .smoothScrollSettingsDidChange, object: nil) }
+    }
+
+    @AppStorage("smoothScrollReversed")
+    var smoothScrollReversed = false {
+        didSet { NotificationCenter.default.post(name: .smoothScrollSettingsDidChange, object: nil) }
+    }
+
+    func resetSmoothScrollParameters() {
+        smoothScrollDistance = 22
+        smoothScrollDuration = 180
+        smoothScrollAcceleration = 0.7
+        smoothScrollReversed = false
     }
 
     // MARK: 通用设置
@@ -168,10 +271,21 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    @AppStorage("restartInputMethodOnLaunch")
+    var restartInputMethodOnLaunch: Bool = true
+
     @AppStorage("finderDeleteToTrashEnabled")
     var finderDeleteToTrashEnabled: Bool = false {
         didSet {
             NotificationCenter.default.post(name: .finderKeyActionsDidChange, object: nil)
+        }
+    }
+
+    /// 仅对外接键盘启用 F1-F12 标准功能键行为
+    @AppStorage("externalFunctionKeysUseStandard")
+    var externalFunctionKeysUseStandard: Bool = true {
+        didSet {
+            NotificationCenter.default.post(name: .externalFunctionKeysUseStandardDidChange, object: nil)
         }
     }
 
@@ -193,6 +307,29 @@ final class AppSettings: ObservableObject {
     var screenCornerRadius: Double = 24 {
         didSet {
             NotificationCenter.default.post(name: .screenCornerDidChange, object: nil)
+        }
+    }
+
+    @AppStorage("launcherEnabled")
+    var launcherEnabled: Bool = true {
+        didSet {
+            NotificationCenter.default.post(name: .launcherSettingsDidChange, object: nil)
+        }
+    }
+
+    @AppStorage("launcherIconSize")
+    var launcherIconSize: Double = 88
+
+    @AppStorage("launcherLockHorizontalCenter")
+    var launcherLockHorizontalCenter: Bool = true
+
+    @AppStorage("launcherGlassRadius")
+    var launcherGlassRadius: Double = 30
+
+    @AppStorage("launcherSystemTakeover")
+    var launcherSystemTakeover: Bool = true {
+        didSet {
+            NotificationCenter.default.post(name: .launcherSettingsDidChange, object: nil)
         }
     }
 
@@ -281,15 +418,21 @@ final class AppSettings: ObservableObject {
 
     /// 区域录制快捷键
     @AppStorage("hotkeyRecordArea")
-    var hotkeyRecordArea: String = "ctrl+shift+r"
+    var hotkeyRecordArea: String = "ctrl+shift+r" {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
 
     /// 全屏录制快捷键
     @AppStorage("hotkeyRecordScreen")
-    var hotkeyRecordScreen: String = "ctrl+shift+f"
+    var hotkeyRecordScreen: String = "ctrl+shift+f" {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
 
     /// 停止录制快捷键
     @AppStorage("hotkeyStopRecording")
-    var hotkeyStopRecording: String = "ctrl+shift+s"
+    var hotkeyStopRecording: String = "ctrl+shift+s" {
+        didSet { NotificationCenter.default.post(name: .hotkeySettingsDidChange, object: nil) }
+    }
 
     /// 默认录制范围/模式（"area" / "screen" / "window"）
     @AppStorage("recordDefaultMode")
@@ -321,6 +464,22 @@ public final class LanguageManager: ObservableObject {
 
     private let translations: [String: [String: String]] = [
         "en": [
+            "鼠标平滑滚动": "Mouse Scrolling",
+            "平滑滚动": "Smooth Scrolling",
+            "平滑滚动已启用": "Smooth Scrolling Enabled",
+            "平滑滚动未启用": "Smooth Scrolling Disabled",
+            "已获得辅助功能权限": "Accessibility Access Granted",
+            "SnapClick 已就绪": "SnapClick is ready",
+            "无法启动平滑滚动": "Unable to start smooth scrolling",
+            "每格滚动距离": "Distance per Notch",
+            "平滑度": "Smoothness",
+            "滚动加速": "Acceleration",
+            "反转滚动方向": "Reverse Scrolling Direction",
+            "触控板、Magic Mouse 及其他连续滚动输入不受影响。": "Trackpads, Magic Mouse and other continuous scrolling inputs are unaffected.",
+            "恢复默认设置": "Restore Defaults",
+            "像素": "px",
+            "毫秒": "ms",
+            "重试": "Retry",
             // 应用 & 版本
             "SnapClick": "SnapClick",
             "v1.0.2": "v1.0.2",
@@ -354,7 +513,9 @@ public final class LanguageManager: ObservableObject {
             "音频兼容输出": "Audio Compatibility Output",
             "音频兼容输出操作失败": "Audio Compatibility Output Failed",
             "音量放大": "Audio Boost",
-            "50% 为原始音量，最高可放大至两倍": "50% is the original level; boost up to 2x",
+            "50% 等于系统 100% 响度，最高可放大至两倍": "50% matches the system's 100% loudness; boost up to 2x",
+            "启动 SnapClick 时重启输入法": "Restart Input Method When SnapClick Starts",
+            "避免音频兼容功能影响系统语音输入": "Prevents audio compatibility from affecting system dictation",
             "需要 macOS 14.2 或更高版本": "Requires macOS 14.2 or later",
             "未启用": "Disabled",
             "等待切回": "Waiting to Switch Back",
@@ -374,6 +535,19 @@ public final class LanguageManager: ObservableObject {
             "贴图 & 取色": "Pin & Color",
             "右键菜单": "Right-Click Menu",
             "输入法": "Input Method",
+            "键盘": "Keyboard",
+            "键盘功能": "Keyboard Functions",
+            "将 F1、F2 等键用作标准功能键": "Use F1, F2, etc. keys as standard function keys",
+            "仅应用于外接键盘；Mac 内建键盘继续遵循 macOS 系统设置。": "Applies only to external keyboards; the built-in keyboard continues to follow macOS settings.",
+            "关闭后，直接按 F1-F6 控制亮度与桌面，F7-F9 控制播放，F10-F12 控制音量。": "When off, press F1-F6 for brightness and desktop controls, F7-F9 for playback, and F10-F12 for volume.",
+            "Finder 键盘操作": "Finder Keyboard Actions",
+            "访达": "Finder",
+            "文件剪切": "File Cut",
+            "选中文件后标记，⌘V 移动": "Mark the selection, then ⌘V to move",
+            "已开启": "On",
+            "已关闭": "Off",
+            "修改后立即生效": "Changes take effect immediately",
+            "点击快捷键区域后，按下目标组合键即可完成录制，更改会实时应用到全局监听。关闭开关后该快捷键不再抢占系统按键，菜单栏功能不受影响。": "Click a shortcut field, then press the key combination to record it. Changes apply to global listening immediately. When a switch is off, the shortcut stops capturing system keys; menu bar actions still work.",
             "其他": "Other",
             "关于": "About",
             "请选择一个设置项": "Please select a setting",
@@ -626,6 +800,22 @@ public final class LanguageManager: ObservableObject {
             "停止并保存": "Stop & Save",
         ],
         "ja": [
+            "鼠标平滑滚动": "マウススクロール",
+            "平滑滚动": "スムーズスクロール",
+            "平滑滚动已启用": "スムーズスクロール有効",
+            "平滑滚动未启用": "スムーズスクロール無効",
+            "已获得辅助功能权限": "アクセシビリティ許可済み",
+            "SnapClick 已就绪": "SnapClick の準備完了",
+            "无法启动平滑滚动": "スムーズスクロールを開始できません",
+            "每格滚动距离": "1 ノッチの移動距離",
+            "平滑度": "滑らかさ",
+            "滚动加速": "スクロール加速",
+            "反转滚动方向": "スクロール方向を反転",
+            "触控板、Magic Mouse 及其他连续滚动输入不受影响。": "トラックパッド、Magic Mouse などの連続スクロール入力には影響しません。",
+            "恢复默认设置": "初期設定に戻す",
+            "像素": "px",
+            "毫秒": "ms",
+            "重试": "再試行",
             "SnapClick": "SnapClick",
             "v1.0.2": "v1.0.2",
             "版本 1.0.2": "バージョン 1.0.2",
@@ -651,6 +841,19 @@ public final class LanguageManager: ObservableObject {
             "贴图 & 取色": "ピン留めとカラーピッカー",
             "右键菜单": "右クリックメニュー",
             "输入法": "入力ソース",
+            "键盘": "キーボード",
+            "键盘功能": "キーボード機能",
+            "将 F1、F2 等键用作标准功能键": "F1、F2 などのキーを標準のファンクションキーとして使用",
+            "仅应用于外接键盘；Mac 内建键盘继续遵循 macOS 系统设置。": "外付けキーボードにのみ適用。内蔵キーボードは macOS の設定に従います。",
+            "关闭后，直接按 F1-F6 控制亮度与桌面，F7-F9 控制播放，F10-F12 控制音量。": "オフにすると、F1-F6 で明るさとデスクトップ、F7-F9 で再生、F10-F12 で音量を操作します。",
+            "Finder 键盘操作": "Finder キーボード操作",
+            "访达": "Finder",
+            "文件剪切": "ファイルカット",
+            "选中文件后标记，⌘V 移动": "選択項目をマークし、⌘V で移動",
+            "已开启": "オン",
+            "已关闭": "オフ",
+            "修改后立即生效": "変更はすぐに反映されます",
+            "点击快捷键区域后，按下目标组合键即可完成录制，更改会实时应用到全局监听。关闭开关后该快捷键不再抢占系统按键，菜单栏功能不受影响。": "ショートカット欄をクリックし、目的のキーを押して登録します。変更はグローバル監視にすぐ反映されます。スイッチをオフにするとシステムキーを占有しません。メニューバーの機能は引き続き使用できます。",
             "其他": "その他",
             "音频驱动": "オーディオドライバ",
             "使用系统音量键控制内建扬声器和外接显示器": "システム音量キーで内蔵スピーカーと外部ディスプレイを制御",
@@ -662,7 +865,9 @@ public final class LanguageManager: ObservableObject {
             "音频兼容输出": "オーディオ互換出力",
             "音频兼容输出操作失败": "オーディオ互換出力の操作に失敗しました",
             "音量放大": "音量ブースト",
-            "50% 为原始音量，最高可放大至两倍": "50%が元の音量、最大2倍まで増幅",
+            "50% 等于系统 100% 响度，最高可放大至两倍": "50%がシステム100%の音量、最大2倍まで増幅",
+            "启动 SnapClick 时重启输入法": "SnapClick起動時に入力ソースを再起動",
+            "避免音频兼容功能影响系统语音输入": "オーディオ互換機能が音声入力に影響するのを防ぎます",
             "需要 macOS 14.2 或更高版本": "macOS 14.2以降が必要です",
             "未启用": "無効",
             "等待切回": "切り替え待ち",
@@ -931,13 +1136,17 @@ public final class LanguageManager: ObservableObject {
 // MARK: - Notification
 
 public extension Notification.Name {
+    static let smoothScrollSettingsDidChange = Notification.Name("SmoothScrollSettingsDidChange")
     static let appLanguageDidChange = Notification.Name("AppLanguageDidChange")
     static let showInMenuBarDidChange = Notification.Name("ShowInMenuBarDidChange")
     static let showInDockDidChange = Notification.Name("ShowInDockDidChange")
     static let dockWindowControlDidChange = Notification.Name("DockWindowControlDidChange")
     static let finderKeyActionsDidChange = Notification.Name("FinderKeyActionsDidChange")
+    static let hotkeySettingsDidChange = Notification.Name("HotkeySettingsDidChange")
+    static let externalFunctionKeysUseStandardDidChange = Notification.Name("ExternalFunctionKeysUseStandardDidChange")
     static let enableGlassEffectDidChange = Notification.Name("EnableGlassEffectDidChange")
     static let screenCornerDidChange = Notification.Name("ScreenCornerDidChange")
+    static let launcherSettingsDidChange = Notification.Name("LauncherSettingsDidChange")
 }
 
 // MARK: - String Extension

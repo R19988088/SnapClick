@@ -7,8 +7,26 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		DEADBEEF0000000000000001 /* FinderFileCutController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADBEEF0000000000000002 /* FinderFileCutController.swift */; };
+		B90800000000000000000001 /* SmoothScrollMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = B90800000000000000000011 /* SmoothScrollMotion.swift */; };
+		B90800000000000000000002 /* SmoothScrollController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B90800000000000000000012 /* SmoothScrollController.swift */; };
+		B90800000000000000000003 /* MouseSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B90800000000000000000013 /* MouseSettingsView.swift */; };
+		B14C00000000000000000001 /* LauncherModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B14C00000000000000000011 /* LauncherModels.swift */; };
+		B14C00000000000000000002 /* LauncherStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B14C00000000000000000012 /* LauncherStore.swift */; };
+		B14C00000000000000000003 /* LauncherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B14C00000000000000000013 /* LauncherView.swift */; };
+		B14C00000000000000000004 /* LauncherWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B14C00000000000000000014 /* LauncherWindowController.swift */; };
+		B14C00000000000000000005 /* LauncherTriggerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B14C00000000000000000015 /* LauncherTriggerController.swift */; };
+		B14C00000000000000000006 /* LauncherIconRasterizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B14C00000000000000000016 /* LauncherIconRasterizer.swift */; };
+		B14C00000000000000000007 /* LauncherIconRequestCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B14C00000000000000000017 /* LauncherIconRequestCoordinator.swift */; };
+		D0C100000000000000000001 /* LauncherDockApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0C100000000000000000011 /* LauncherDockApp.swift */; };
+		D0C100000000000000000002 /* SnapClick Launcher.app in Embed Launcher Dock App */ = {isa = PBXBuildFile; fileRef = D0C100000000000000000013 /* SnapClick Launcher.app */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		0657167DE2C59DACA496DD2B /* AnnotationCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D4ABF050DAAD40FB6D791BF /* AnnotationCanvas.swift */; };
 		0A7B1C2D3E4F5061728394A5 /* AnnotationInputStabilizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A7B1C2D3E4F5061728394A6 /* AnnotationInputStabilizer.swift */; };
+		A14C00000000000000000002 /* AnnotationLiveStrokeRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A14C00000000000000000001 /* AnnotationLiveStrokeRenderer.swift */; };
+		A14C00000000000000000004 /* AnnotationLiveStrokeShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = A14C00000000000000000003 /* AnnotationLiveStrokeShaders.metal */; };
+		A14C00000000000000000008 /* ExternalFunctionKeyPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A14C00000000000000000005 /* ExternalFunctionKeyPolicy.swift */; };
+		A14C00000000000000000009 /* ExternalFunctionKeyController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A14C00000000000000000006 /* ExternalFunctionKeyController.swift */; };
+		A14C0000000000000000000A /* KeyboardSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A14C00000000000000000007 /* KeyboardSettingsView.swift */; };
 		06A044A74E609C23EFB3BD34 /* AnnotationEditorWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 062788C3D91FF29E6DDD9906 /* AnnotationEditorWindow.swift */; };
 		11AE016EBDEFA30C2177E8A7 /* FinderExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 80DAA1AF1121ECCDCBD7B156 /* FinderExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		13625153C5688129F44086E9 /* StatusBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24C46AC68C3BABB8B159D58F /* StatusBarController.swift */; };
@@ -70,6 +88,13 @@
 			remoteGlobalIDString = 3AED3807AAE0CAC3EB365C17;
 			remoteInfo = FinderExtension;
 		};
+		D0C100000000000000000025 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F423DA18773EBB2A88D57C06 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D0C100000000000000000021;
+			remoteInfo = "SnapClick Launcher";
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -84,12 +109,42 @@
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D0C100000000000000000023 /* Embed Launcher Dock App */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "Contents/Library/LoginItems";
+			dstSubfolderSpec = 1;
+			files = (
+				D0C100000000000000000002 /* SnapClick Launcher.app in Embed Launcher Dock App */,
+			);
+			name = "Embed Launcher Dock App";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		DEADBEEF0000000000000002 /* FinderFileCutController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinderFileCutController.swift; sourceTree = "<group>"; };
+		B90800000000000000000011 /* SmoothScrollMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmoothScrollMotion.swift; sourceTree = "<group>"; };
+		B90800000000000000000012 /* SmoothScrollController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmoothScrollController.swift; sourceTree = "<group>"; };
+		B90800000000000000000013 /* MouseSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MouseSettingsView.swift; sourceTree = "<group>"; };
+		B14C00000000000000000011 /* LauncherModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherModels.swift; sourceTree = "<group>"; };
+		B14C00000000000000000012 /* LauncherStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherStore.swift; sourceTree = "<group>"; };
+		B14C00000000000000000013 /* LauncherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherView.swift; sourceTree = "<group>"; };
+		B14C00000000000000000014 /* LauncherWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherWindowController.swift; sourceTree = "<group>"; };
+		B14C00000000000000000015 /* LauncherTriggerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherTriggerController.swift; sourceTree = "<group>"; };
+		B14C00000000000000000016 /* LauncherIconRasterizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherIconRasterizer.swift; sourceTree = "<group>"; };
+		B14C00000000000000000017 /* LauncherIconRequestCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherIconRequestCoordinator.swift; sourceTree = "<group>"; };
+		D0C100000000000000000011 /* LauncherDockApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherDockApp.swift; sourceTree = "<group>"; };
+		D0C100000000000000000012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		D0C100000000000000000013 /* SnapClick Launcher.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "SnapClick Launcher.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		0433B561482FC0EC58A4A1B6 /* HotkeyManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyManager.swift; sourceTree = "<group>"; };
 		062788C3D91FF29E6DDD9906 /* AnnotationEditorWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnotationEditorWindow.swift; sourceTree = "<group>"; };
 		0A7B1C2D3E4F5061728394A6 /* AnnotationInputStabilizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnotationInputStabilizer.swift; sourceTree = "<group>"; };
+		A14C00000000000000000001 /* AnnotationLiveStrokeRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnotationLiveStrokeRenderer.swift; sourceTree = "<group>"; };
+		A14C00000000000000000003 /* AnnotationLiveStrokeShaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = AnnotationLiveStrokeShaders.metal; sourceTree = "<group>"; };
+		A14C00000000000000000005 /* ExternalFunctionKeyPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalFunctionKeyPolicy.swift; sourceTree = "<group>"; };
+		A14C00000000000000000006 /* ExternalFunctionKeyController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalFunctionKeyController.swift; sourceTree = "<group>"; };
+		A14C00000000000000000007 /* KeyboardSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardSettingsView.swift; sourceTree = "<group>"; };
 		088B81B98211DDF22B0AD135 /* IconCache.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IconCache.swift; sourceTree = "<group>"; };
 		0EE93F12C6AC05EFABDF11EC /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		100BF7584EB7D51616E6104F /* RecordSelectionOverlayWindow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecordSelectionOverlayWindow.swift; sourceTree = "<group>"; };
@@ -143,11 +198,26 @@
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		B14C00000000000000000020 /* Launcher */ = {
+			isa = PBXGroup;
+			children = (
+				B14C00000000000000000011 /* LauncherModels.swift */,
+				B14C00000000000000000012 /* LauncherStore.swift */,
+				B14C00000000000000000013 /* LauncherView.swift */,
+				B14C00000000000000000014 /* LauncherWindowController.swift */,
+				B14C00000000000000000015 /* LauncherTriggerController.swift */,
+				B14C00000000000000000016 /* LauncherIconRasterizer.swift */,
+				B14C00000000000000000017 /* LauncherIconRequestCoordinator.swift */,
+			);
+			path = Launcher;
+			sourceTree = "<group>";
+		};
 		209131C1AAA233689877ED93 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				80DAA1AF1121ECCDCBD7B156 /* FinderExtension.appex */,
 				61497BADE33278DD3DE419BA /* SnapClick.app */,
+				D0C100000000000000000013 /* SnapClick Launcher.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -178,14 +248,28 @@
 				9BA3C664A59EE53FD8B9ED98 /* FinderExtension */,
 				C6FBBE5E1A1ADF8F35A5A871 /* Shared */,
 				26AD29B494C789E4E2808F06 /* SnapClick */,
+				D0C100000000000000000020 /* SnapClickLauncherDock */,
 				209131C1AAA233689877ED93 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		D0C100000000000000000020 /* SnapClickLauncherDock */ = {
+			isa = PBXGroup;
+			children = (
+				D0C100000000000000000011 /* LauncherDockApp.swift */,
+				D0C100000000000000000012 /* Info.plist */,
+			);
+			path = SnapClickLauncherDock;
 			sourceTree = "<group>";
 		};
 		3ABA99606C9D4F329A5187D9 /* Core */ = {
 			isa = PBXGroup;
 			children = (
 				6B99FD79048A7735A9956942 /* AppSettings.swift */,
+				A14C00000000000000000005 /* ExternalFunctionKeyPolicy.swift */,
+				B90800000000000000000011 /* SmoothScrollMotion.swift */,
+				B90800000000000000000012 /* SmoothScrollController.swift */,
+				A14C00000000000000000006 /* ExternalFunctionKeyController.swift */,
 				1A2B3C4D5E6F708192A3B4C6 /* SoftwareVolumePolicy.swift */,
 				1A2B3C4D5E6F708192A3B4C8 /* SystemAudioDevice.swift */,
 				1A2B3C4D5E6F708192A3B4D4 /* SoftwareVolumeController.swift */,
@@ -193,6 +277,7 @@
 				E3A1B2C3D4E5F60718293A03 /* AudioRingBuffer.h */,
 				A11B22C33D44E55F66778892 /* InputSourceController.swift */,
 				0433B561482FC0EC58A4A1B6 /* HotkeyManager.swift */,
+				DEADBEEF0000000000000002 /* FinderFileCutController.swift */,
 				356B4D9A7F2536E337434D86 /* PermissionManager.swift */,
 				A1B2C3D4E5F60718293A4B5D /* UpdateChecker.swift */,
 				F1A2B3C4D5E60718293A4B5C /* WindowInteractionGeometry.swift */,
@@ -215,6 +300,8 @@
 			isa = PBXGroup;
 			children = (
 				F6872E5C78F239D82BE8D993 /* MainWindow.swift */,
+				A14C00000000000000000007 /* KeyboardSettingsView.swift */,
+				B90800000000000000000013 /* MouseSettingsView.swift */,
 				A11B22C33D44E55F66778893 /* InputSourceSettingsView.swift */,
 				FD7E01862C633C5337FB2F62 /* ShortcutsSettingsView.swift */,
 				24C46AC68C3BABB8B159D58F /* StatusBarController.swift */,
@@ -228,6 +315,7 @@
 		6E349E69AFB984FEE43E1088 /* Modules */ = {
 			isa = PBXGroup;
 			children = (
+				B14C00000000000000000020 /* Launcher */,
 				FEEE3E3A4E6207F8AF18E4B9 /* PinColor */,
 				E8EC86BF78A061A78F0E0912 /* RightClick */,
 				B1DAFAE394787EF0FFDD55B0 /* Screenshot */,
@@ -251,6 +339,8 @@
 			children = (
 				9D4ABF050DAAD40FB6D791BF /* AnnotationCanvas.swift */,
 				0A7B1C2D3E4F5061728394A6 /* AnnotationInputStabilizer.swift */,
+				A14C00000000000000000001 /* AnnotationLiveStrokeRenderer.swift */,
+				A14C00000000000000000003 /* AnnotationLiveStrokeShaders.metal */,
 				062788C3D91FF29E6DDD9906 /* AnnotationEditorWindow.swift */,
 				877DB63F0C874C583636ADFA /* AnnotationTool.swift */,
 				9CD49210FC7B57F9047CCFB5 /* CaptureOverlayWindow.swift */,
@@ -333,15 +423,32 @@
 				586EDBEF8A2CC41986C9584A /* Resources */,
 				1A2B3C4D5E6F708192A3B4D0 /* Build SnapClick Audio Driver */,
 				CC36D74D93C025CF8EBC523B /* Embed Foundation Extensions */,
+				D0C100000000000000000023 /* Embed Launcher Dock App */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				248117AA35617EA04EEF1F0D /* PBXTargetDependency */,
+				D0C100000000000000000024 /* PBXTargetDependency */,
 			);
 			name = SnapClick;
 			productName = SnapClick;
 			productReference = 61497BADE33278DD3DE419BA /* SnapClick.app */;
+			productType = "com.apple.product-type.application";
+		};
+		D0C100000000000000000021 /* SnapClick Launcher */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D0C100000000000000000033 /* Build configuration list for PBXNativeTarget "SnapClick Launcher" */;
+			buildPhases = (
+				D0C100000000000000000022 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "SnapClick Launcher";
+			productName = "SnapClick Launcher";
+			productReference = D0C100000000000000000013 /* SnapClick Launcher.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -357,6 +464,9 @@
 						ProvisioningStyle = Automatic;
 					};
 					B71799A9D61E3A90958DE3CB = {
+						ProvisioningStyle = Automatic;
+					};
+					D0C100000000000000000021 = {
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -377,6 +487,7 @@
 			targets = (
 				3AED3807AAE0CAC3EB365C17 /* FinderExtension */,
 				B71799A9D61E3A90958DE3CB /* SnapClick */,
+				D0C100000000000000000021 /* SnapClick Launcher */,
 			);
 		};
 /* End PBXProject section */
@@ -424,8 +535,22 @@
 				1A2B3C4D5E6F708192A3B4C7 /* SystemAudioDevice.swift in Sources */,
 				1A2B3C4D5E6F708192A3B4D3 /* SoftwareVolumeController.swift in Sources */,
 				E3A1B2C3D4E5F60718293A01 /* AudioRingBuffer.c in Sources */,
+				B14C00000000000000000001 /* LauncherModels.swift in Sources */,
+				B14C00000000000000000002 /* LauncherStore.swift in Sources */,
+				B14C00000000000000000003 /* LauncherView.swift in Sources */,
+				B14C00000000000000000004 /* LauncherWindowController.swift in Sources */,
+				B14C00000000000000000005 /* LauncherTriggerController.swift in Sources */,
+				B14C00000000000000000006 /* LauncherIconRasterizer.swift in Sources */,
+				B14C00000000000000000007 /* LauncherIconRequestCoordinator.swift in Sources */,
 				0657167DE2C59DACA496DD2B /* AnnotationCanvas.swift in Sources */,
 				0A7B1C2D3E4F5061728394A5 /* AnnotationInputStabilizer.swift in Sources */,
+				A14C00000000000000000002 /* AnnotationLiveStrokeRenderer.swift in Sources */,
+				A14C00000000000000000004 /* AnnotationLiveStrokeShaders.metal in Sources */,
+				A14C00000000000000000008 /* ExternalFunctionKeyPolicy.swift in Sources */,
+				B90800000000000000000001 /* SmoothScrollMotion.swift in Sources */,
+				B90800000000000000000002 /* SmoothScrollController.swift in Sources */,
+				B90800000000000000000003 /* MouseSettingsView.swift in Sources */,
+				A14C00000000000000000009 /* ExternalFunctionKeyController.swift in Sources */,
 				06A044A74E609C23EFB3BD34 /* AnnotationEditorWindow.swift in Sources */,
 				F8A7D5271F31CE3535894316 /* AnnotationTool.swift in Sources */,
 				EFC3811C577879CEE51CC772 /* AppDelegate.swift in Sources */,
@@ -437,9 +562,11 @@
 				C2D695438119EE4EDAF01453 /* FavoriteDirectoriesManager.swift in Sources */,
 				86FB6BB220CF88CA6F0DCCBC /* FileOperations.swift in Sources */,
 				21C6264DF180501773134310 /* HotkeyManager.swift in Sources */,
+				DEADBEEF0000000000000001 /* FinderFileCutController.swift in Sources */,
 				F1A2B3C4D5E60718293A4B5D /* WindowInteractionGeometry.swift in Sources */,
 				F2A3B4C5D6E708192A3B4C5D /* WindowShakeController.swift in Sources */,
 				2A1C62886ACA6FD00DB9BD98 /* MainWindow.swift in Sources */,
+				A14C0000000000000000000A /* KeyboardSettingsView.swift in Sources */,
 				DB7CCD047079DA2B4F3A5112 /* ShortcutsSettingsView.swift in Sources */,
 				EBEC4CB0B57FD5A9A7172FC9 /* NewFileTemplateManager.swift in Sources */,
 				CB9D56AFEB620999E3FDA6E8 /* PermissionManager.swift in Sources */,
@@ -481,6 +608,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D0C100000000000000000022 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D0C100000000000000000001 /* LauncherDockApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -488,6 +623,11 @@
 			isa = PBXTargetDependency;
 			target = 3AED3807AAE0CAC3EB365C17 /* FinderExtension */;
 			targetProxy = 46B8ED7EC035B57E9710ACFD /* PBXContainerItemProxy */;
+		};
+		D0C100000000000000000024 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D0C100000000000000000021 /* SnapClick Launcher */;
+			targetProxy = D0C100000000000000000025 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -529,6 +669,7 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEPLOYMENT_POSTPROCESSING = YES;
 				DEVELOPMENT_TEAM = HQ6YY6QF8H;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -546,6 +687,8 @@
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
+				STRIP_INSTALLED_PRODUCT = YES;
+				STRIP_STYLE = all;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.9;
@@ -709,6 +852,46 @@
 			};
 			name = Release;
 		};
+		D0C100000000000000000031 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = HQ6YY6QF8H;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = SnapClickLauncherDock/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 1.3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.snapclick.launcher-dock";
+				PRODUCT_NAME = "SnapClick Launcher";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.9;
+			};
+			name = Debug;
+		};
+		D0C100000000000000000032 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = HQ6YY6QF8H;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = SnapClickLauncherDock/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 1.3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.snapclick.launcher-dock";
+				PRODUCT_NAME = "SnapClick Launcher";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.9;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -735,6 +918,15 @@
 			buildConfigurations = (
 				976C368C338405AB57CD7722 /* Debug */,
 				D4E3173E41EB2A5250454F9C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D0C100000000000000000033 /* Build configuration list for PBXNativeTarget "SnapClick Launcher" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0C100000000000000000031 /* Debug */,
+				D0C100000000000000000032 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

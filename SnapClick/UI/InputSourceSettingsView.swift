@@ -12,6 +12,14 @@ struct InputSourceSettingsView: View {
                 SectionLabel(title: "输入法偏好".localized, icon: "text.cursor", color: DT.accent)
 
                 DesignCard {
+                    if let inputMethod = controller.currentRestartableInputMethod {
+                        InputMethodRestartRow(
+                            inputMethod: inputMethod,
+                            isRestarting: controller.isRestartingInputMethod,
+                            action: controller.restartCurrentInputMethod
+                        )
+                        CardDivider()
+                    }
                     HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("首选输入法".localized)
@@ -118,6 +126,17 @@ struct InputSourceSettingsView: View {
                 .padding(.vertical, 7)
             }
         }
+        .alert(
+            "输入法重启失败".localized,
+            isPresented: Binding(
+                get: { controller.inputMethodRestartError != nil },
+                set: { if !$0 { controller.clearInputMethodRestartError() } }
+            )
+        ) {
+            Button("好".localized) { controller.clearInputMethodRestartError() }
+        } message: {
+            Text(controller.inputMethodRestartError ?? "")
+        }
     }
 
     private var preferredSourceBinding: Binding<String> {
@@ -179,5 +198,40 @@ struct InputSourceSettingsView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         controller.addException(applicationURL: url)
         selectedExceptionID = Bundle(url: url)?.bundleIdentifier
+    }
+}
+
+private struct InputMethodRestartRow: View {
+    let inputMethod: RestartableInputMethod
+    let isRestarting: Bool
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(DT.accent.opacity(0.12))
+                    .frame(width: 34, height: 34)
+                Image(systemName: "keyboard")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(DT.accent)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("当前输入法".localized)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.customPrimaryText)
+                Text(inputMethod.name)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("重启输入法".localized, action: action)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .tint(DT.accent)
+                .disabled(isRestarting)
+        }
+        .padding(.horizontal, DT.rowPadH)
+        .padding(.vertical, DT.rowPadV)
     }
 }

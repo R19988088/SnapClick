@@ -12,6 +12,24 @@ rg -Fq 'NSBitmapImageRep(cgImage: cgImage)' SnapClick/Modules/Screenshot/ScreenC
 rg -Fq 'sharedScreenshotCIContext' SnapClick/Modules/Screenshot/ScreenCaptureEngine.swift
 rg -Fq 'reducedContrastImageCache' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
 rg -Fq 'cachedReducedContrastImage()' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'static let highlightWhiteIntensity: CGFloat = 0.9' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'static let highlightBlurRadius: CGFloat = 2.0' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'static let highlightEdgeFeather: CGFloat = 3.0' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'CIBlendWithMask' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'private(set) var viewScale: CGFloat = 1.0' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'private(set) var viewRotation: CGFloat = 0.0' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'min(2.0, max(0.2, viewScale * factor))' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'event.modifierFlags.contains(.shift)' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'enum ViewTransformGestureMode' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'viewTransformGestureMode = abs(delta.x) >= abs(delta.y) ? .rotation : .scale' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'viewScale = 1.0' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'viewRotation = 0.0' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'guard event.modifierFlags.contains(.shift) else {' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'func resizeFramePreservingAnnotations(to newFrame: CGRect)' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'canvas.resizeFramePreservingAnnotations(to: selectedRect)' SnapClick/Modules/Screenshot/CaptureOverlayWindow.swift
+rg -Fq 'func resetViewRotation()' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'canvas?.resetViewRotation()' SnapClick/Modules/Screenshot/CaptureOverlayWindow.swift
+rg -Fq 'canvas.resetViewRotation()' SnapClick/Modules/Screenshot/AnnotationEditorWindow.swift
 rg -Fq 'ctx.strokePath()' SnapClick/Modules/Screenshot/ScreenCaptureEngine.swift
 rg -Fq 'struct WindowCaptureResult' SnapClick/Modules/Screenshot/ScreenCaptureEngine.swift
 rg -Fq 'includesSystemFrame: includeSystemFrame' SnapClick/Modules/Screenshot/ScreenCaptureEngine.swift
@@ -60,6 +78,17 @@ rg -Fq 'cancelActivePenInput' SnapClick/Modules/Screenshot/AnnotationCanvas.swif
 rg -Fq 'inputStabilizer.begin(' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
 rg -Fq 'inputStabilizer.append(' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
 rg -Fq 'inputStabilizer.finish(' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'private struct AnnotationFilter8' SnapClick/Modules/Screenshot/AnnotationInputStabilizer.swift
+! rg -Fq 'AnnotationCurveState' SnapClick/Modules/Screenshot/AnnotationInputStabilizer.swift
+rg -Fq 'AnnotationLiveStrokeRenderer()' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'liveStrokeRenderer?.begin(' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'liveStrokeRenderer?.append(' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'liveStrokeRenderer?.end()' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+! rg -Fq 'guard var drawing = currentDrawing' SnapClick/Modules/Screenshot/AnnotationCanvas.swift
+rg -Fq 'annotationStrokeFragment' SnapClick/Modules/Screenshot/AnnotationLiveStrokeShaders.metal
+rg -Fq 'annotationCompositeFragment' SnapClick/Modules/Screenshot/AnnotationLiveStrokeShaders.metal
+rg -Fq 'layer.displaySyncEnabled = false' SnapClick/Modules/Screenshot/AnnotationLiveStrokeRenderer.swift
+rg -Fq 'layer.presentsWithTransaction = false' SnapClick/Modules/Screenshot/AnnotationLiveStrokeRenderer.swift
 if rg -Fq 'AnnotationPressureCurveLUT' SnapClick/Modules/Screenshot/AnnotationInputStabilizer.swift; then exit 1; fi
 if rg -Fq 'PreparedPressureCurve' SnapClick/Modules/Screenshot/AnnotationInputStabilizer.swift; then exit 1; fi
 if rg -Fq '109.58946814903847' SnapClick/Modules/Screenshot/AnnotationInputStabilizer.swift; then exit 1; fi

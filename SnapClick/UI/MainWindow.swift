@@ -157,12 +157,15 @@ enum DT {
 
 enum SettingsDestination: String, CaseIterable, Identifiable, Hashable {
     case general     = "general"
+    case launcher    = "launcher"
     case screenshot  = "screenshot"
     case recording   = "recording"
     case audio       = "audio"
     case pinAndColor = "pinAndColor"
     case contextMenu = "contextMenu"
     case inputSource = "inputSource"
+    case keyboard    = "keyboard"
+    case mouse       = "mouse"
     case shortcuts   = "shortcuts"
     case other       = "other"
     case about       = "about"
@@ -172,12 +175,15 @@ enum SettingsDestination: String, CaseIterable, Identifiable, Hashable {
     var localizedTitle: String {
         switch self {
         case .general:     return "通用".localized
+        case .launcher:    return "启动器".localized
         case .screenshot:  return "截图与标注".localized
         case .recording:   return "屏幕录制".localized
         case .audio:       return "音频".localized
         case .pinAndColor: return "贴图 & 取色".localized
         case .contextMenu: return "Finder 右键".localized
         case .inputSource: return "输入法".localized
+        case .keyboard:    return "键盘".localized
+        case .mouse:       return "鼠标平滑滚动".localized
         case .shortcuts:   return "快捷键".localized
         case .other:       return "其他".localized
         case .about:       return "关于".localized
@@ -187,12 +193,15 @@ enum SettingsDestination: String, CaseIterable, Identifiable, Hashable {
     var symbolName: String {
         switch self {
         case .general:     return "gearshape"
+        case .launcher:    return "square.grid.3x3"
         case .screenshot:  return "camera.viewfinder"
         case .recording:   return "record.circle"
         case .audio:       return "speaker.wave.3"
         case .pinAndColor: return "pin.circle"
         case .contextMenu: return "folder.badge.gearshape"
         case .inputSource: return "textformat.abc"
+        case .keyboard:    return "keyboard"
+        case .mouse:       return "computermouse"
         case .shortcuts:   return "keyboard"
         case .other:       return "ellipsis.circle"
         case .about:       return "info.circle"
@@ -390,16 +399,16 @@ private struct SidebarView: View {
             .padding(.top, 42)
            .padding(.bottom, 20)
 
-            VStack(spacing: 2) {
-                ForEach(SettingsDestination.allCases) { dest in
-                    SidebarNavItem(dest: dest, isSelected: selectedDestination == dest) {
-                        selectedDestination = dest
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 2) {
+                    ForEach(SettingsDestination.allCases) { dest in
+                        SidebarNavItem(dest: dest, isSelected: selectedDestination == dest) {
+                            selectedDestination = dest
+                        }
                     }
                 }
+                .padding(.horizontal, 8)
             }
-            .padding(.horizontal, 8)
-
-            Spacer()
 
             // 底部系统状态
             HStack(spacing: 6) {
@@ -474,6 +483,8 @@ private struct DetailView: View {
                         switch dest {
                         case .general:
                             GeneralSettingsView(selectedDestination: $selectedDestination)
+                        case .launcher:
+                            LauncherSettingsView()
                         case .screenshot:
                             ScreenshotSettingsView()
                         case .recording:
@@ -486,6 +497,10 @@ private struct DetailView: View {
                             RightClickSettingsView()
                         case .inputSource:
                             InputSourceSettingsView()
+                        case .keyboard:
+                            KeyboardSettingsView()
+                        case .mouse:
+                            MouseSettingsView()
                         case .shortcuts:
                             ShortcutsSettingsView()
                         case .other:
@@ -751,6 +766,7 @@ private struct GeneralSettingsView: View {
 
 private struct AudioSettingsView: View {
     @ObservedObject private var audioController = SoftwareVolumeController.shared
+    @ObservedObject private var settings = AppSettings.shared
     @State private var driverError: String?
 
     private var amplification: Binding<Double> {
@@ -787,7 +803,7 @@ private struct AudioSettingsView: View {
                             Text("音量放大".localized)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.customPrimaryText)
-                            Text("50% 为原始音量，最高可放大至两倍".localized)
+                            Text("50% 等于系统 100% 响度，最高可放大至两倍".localized)
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
@@ -805,6 +821,12 @@ private struct AudioSettingsView: View {
                 }
                 .padding(.horizontal, DT.rowPadH)
                 .padding(.vertical, DT.rowPadV)
+                CardDivider()
+                ToggleRow(
+                    title: "启动 SnapClick 时重启输入法".localized,
+                    description: "避免音频兼容功能影响系统语音输入".localized,
+                    isOn: $settings.restartInputMethodOnLaunch
+                )
             }
         }
         .onReceive(audioController.$state) { state in
@@ -828,19 +850,10 @@ private struct AudioSettingsView: View {
 
 private struct OtherSettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
-    @ObservedObject private var inputSourceController = InputSourceController.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             DesignCard {
-                if let inputMethod = inputSourceController.currentRestartableInputMethod {
-                    InputMethodRestartRow(
-                        inputMethod: inputMethod,
-                        isRestarting: inputSourceController.isRestartingInputMethod,
-                        action: inputSourceController.restartCurrentInputMethod
-                    )
-                    CardDivider()
-                }
                 ToggleRow(
                     title: "屏幕圆角".localized,
                     description: "在屏幕四角叠加圆角遮罩，壁纸和桌面实时生效".localized,
@@ -883,67 +896,12 @@ private struct OtherSettingsView: View {
                 )
                 CardDivider()
                 ToggleRow(
-                    title: "Del 删除到废纸篓".localized,
-                    description: "Finder 中按 Del 将选中文件移到废纸篓".localized,
-                    isOn: $settings.finderDeleteToTrashEnabled
-                )
-                CardDivider()
-                ToggleRow(
                     title: "双击 Shift 复制文件名".localized,
                     description: "Finder 多选时连按两次 Shift 复制文件名，每行一个并按名称排序".localized,
                     isOn: $settings.finderDoubleShiftCopyNamesEnabled
                 )
             }
         }
-        .alert(
-            "输入法重启失败".localized,
-            isPresented: Binding(
-                get: { inputSourceController.inputMethodRestartError != nil },
-                set: { if !$0 { inputSourceController.clearInputMethodRestartError() } }
-            )
-        ) {
-            Button("好".localized) { inputSourceController.clearInputMethodRestartError() }
-        } message: {
-            Text(inputSourceController.inputMethodRestartError ?? "")
-        }
-    }
-}
-
-private struct InputMethodRestartRow: View {
-    let inputMethod: RestartableInputMethod
-    let isRestarting: Bool
-    let action: () -> Void
-
-    var body: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(DT.accent.opacity(0.12))
-                    .frame(width: 34, height: 34)
-                Image(systemName: "keyboard")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(DT.accent)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("当前输入法".localized)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.customPrimaryText)
-                Text(inputMethod.name)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            Button("重启输入法".localized, action: action)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .tint(DT.accent)
-                .disabled(isRestarting)
-        }
-        .padding(.horizontal, DT.rowPadH)
-        .padding(.vertical, DT.rowPadV)
     }
 }
 
@@ -1564,6 +1522,7 @@ struct ShortcutCard: View {
     let title: String
     let subtitle: String
     @Binding var hotkey: String
+    @Binding var isEnabled: Bool
 
     var body: some View {
         DesignCard {
@@ -1578,6 +1537,12 @@ struct ShortcutCard: View {
                             .foregroundStyle(iconColor)
                     }
                     Spacer()
+                    Toggle("", isOn: $isEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .accessibilityLabel(Text(title))
+                        .accessibilityValue(Text((isEnabled ? "已开启" : "已关闭").localized))
                 }
 
                 VStack(alignment: .leading, spacing: 3) {

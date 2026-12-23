@@ -45,6 +45,7 @@ final class SoftwareVolumeController: ObservableObject {
     private var deviceListListener: AudioPropertyListenerToken?
     private var volumeListener: AudioPropertyListenerToken?
     private var muteListener: AudioPropertyListenerToken?
+    private var screenParametersObserver: NSObjectProtocol?
     private var savedPhysicalOutput: AudioDeviceID?
     private var isChangingDefaultOutput = false
     private var isSyncingControl = false
@@ -53,7 +54,16 @@ final class SoftwareVolumeController: ObservableObject {
     private let amplificationKey = "softwareVolumeAmplification"
     private let enabledKey = "softwareVolumeEnabled"
     private let physicalUIDKey = "softwareVolumePhysicalOutputUID"
+    /// 软件音量接管后，物理输出设备的硬件音量会被临时推到最大，
+    /// 避免 tap 增益与硬件音量叠加成双重衰减；退出接管时必须还原。
+    private var savedPhysicalVolume: Float32?
+    private var savedPhysicalMuted: Bool?
+    private var savedPhysicalVolumeUID: String?
+    private let hardwareVolumeKey = "softwareVolumeSavedHardwareVolume"
+    private let hardwareMutedKey = "softwareVolumeSavedHardwareMuted"
+    private let hardwareVolumeUIDKey = "softwareVolumeSavedHardwareUID"
     private var lastNonzeroGain: Float32
+    private var screenChangeRecoveryTask: Task<Void, Never>?
     private static let launchRetryDelays: [UInt64] = [0, 1, 2, 4, 8, 8]
     private static let installedDriverURL = URL(
         fileURLWithPath: "/Library/Audio/Plug-Ins/HAL/SnapClickAudio.driver",
@@ -68,17 +78,39 @@ final class SoftwareVolumeController: ObservableObject {
         gain = initialGain
         amplificationLevel = initialAmplification
         lastNonzeroGain = initialGain > 0 ? initialGain : 1
+
+        // 监听显示器参数变化（拔插显示器时触发）
+        screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleScreenParametersChanged()
+            }
+        }
     }
 
-    func prepareForLaunch() {
-        recoverStrandedControlOutput()
+    deinit {
+        if let observer = screenParametersObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        screenChangeRecoveryTask?.cancel()
+    }
+
+    func prepareForLaunch() async {
+        // 若上次异常退出时硬件音量被推到最大，先恢复用户原本的设备音量。
+        restorePhysicalHardwareVolumeIfNeeded()
+        await recoverStrandedControlOutput()
+        if let control = try? SystemAudioDevice.controlOutputID(),
+           (try? SystemAudioDevice.defaultOutputID()) == control {
+            NSLog("[SnapClickAudio] control output is still default after recovery")
+        }
         guard defaults.bool(forKey: enabledKey), isSupported, isDriverInstalled else {
             state = isDriverInstalled ? .disabled : .notInstalled
             return
         }
-        Task { [weak self] in
-            await self?.retryLaunchEnablement()
-        }
+        await retryLaunchEnablement()
     }
 
     private func retryLaunchEnablement() async {
@@ -92,7 +124,7 @@ final class SoftwareVolumeController: ObservableObject {
                 guard !Task.isCancelled else { return }
             }
             state = .disabled
-            install()
+            await runInstall()
             if state == .active { return }
         }
     }
@@ -103,6 +135,13 @@ final class SoftwareVolumeController: ObservableObject {
 
     func install() {
         guard state != .installing, state != .starting, state != .active, state != .recovering else { return }
+        Task { @MainActor in
+            await runInstall()
+        }
+    }
+
+    private func runInstall() async {
+        guard state != .installing, state != .starting, state != .active, state != .recovering else { return }
         guard #available(macOS 14.2, *) else {
             state = .failed("Software volume requires macOS 14.2 or later")
             return
@@ -111,9 +150,16 @@ final class SoftwareVolumeController: ObservableObject {
             if !isDriverInstalled {
                 state = .installing
                 try Self.installDriver()
+                guard !Task.isCancelled else { return }
+                state = .starting
+            } else {
+                state = .starting
             }
-            state = .starting
-            try start()
+            try await start()
+            guard !Task.isCancelled, state == .starting else {
+                restoreAndStop()
+                return
+            }
             defaults.set(true, forKey: enabledKey)
             state = .active
             print("软件音量已启用: \(outputName)")
@@ -126,6 +172,7 @@ final class SoftwareVolumeController: ObservableObject {
             }
             state = .failed(error.localizedDescription)
             print("软件音量启用失败: \(error.localizedDescription)")
+            NSLog("[SnapClickAudio] install failed: %@", error.localizedDescription)
         }
     }
 
@@ -153,11 +200,91 @@ final class SoftwareVolumeController: ObservableObject {
         deviceListListener = nil
         volumeListener = nil
         muteListener = nil
+        screenChangeRecoveryTask?.cancel()
+        screenChangeRecoveryTask = nil
+        restorePhysicalHardwareVolumeIfNeeded()
         restorePhysicalOutput()
         forwarder?.stop()
         forwarder = nil
         outputName = ""
         usesSoftwareGain = false
+    }
+
+    private func handleScreenParametersChanged() {
+        // 取消之前的恢复任务
+        screenChangeRecoveryTask?.cancel()
+
+        // 只在活动状态下处理
+        guard state == .active else { return }
+
+        // 延迟处理，等待音频设备稳定
+        screenChangeRecoveryTask = Task { @MainActor in
+            do {
+                try await Task.sleep(nanoseconds: 800_000_000) // 800ms
+                guard !Task.isCancelled else { return }
+
+                // 检查虚拟控制设备是否仍然是默认输出
+                guard let control = try? SystemAudioDevice.controlOutputID(),
+                      (try? SystemAudioDevice.defaultOutputID()) == control else {
+                    // 默认输出不是虚拟设备，不需要处理
+                    return
+                }
+
+                // 检查保存的物理设备是否仍然可用
+                if let savedUID = defaults.string(forKey: physicalUIDKey),
+                   let savedDevice = try? SystemAudioDevice.deviceID(uid: savedUID),
+                   let _ = try? SystemAudioDevice.name(for: savedDevice) {
+                    // 保存的设备仍然可用，重新启动转发
+                    NSLog("[SnapClickAudio] display reconnected, restarting audio forwarding to saved device")
+                    if #available(macOS 14.2, *) {
+                        do {
+                            try await restartForwardingAfterDisplayChange(to: savedDevice)
+                        } catch {
+                            NSLog("[SnapClickAudio] display reconnected forwarding restart failed: \(error.localizedDescription)")
+                            beginPhysicalOutputRecovery()
+                        }
+                    }
+                } else {
+                    // 保存的设备不可用，尝试回退到其他物理设备
+                    NSLog("[SnapClickAudio] display reconnected, saved device unavailable, attempting fallback")
+                    beginPhysicalOutputRecovery()
+                }
+            } catch {
+                NSLog("[SnapClickAudio] screen parameters change recovery failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    @available(macOS 14.2, *)
+    private func restartForwardingAfterDisplayChange(to physical: AudioDeviceID) async throws {
+        // 停止当前的转发
+        forwarder?.stop()
+        forwarder = nil
+        restorePhysicalHardwareVolumeIfNeeded()
+
+        // 等待一小段时间让音频系统稳定
+        try await Task.sleep(nanoseconds: 200_000_000) // 200ms
+        guard !Task.isCancelled else { return }
+
+        // 重新启动转发
+        try startForwarding(to: physical)
+        outputName = (try? SystemAudioDevice.name(for: physical)) ?? ""
+
+        // 重新安装监听器
+        if let control = try? SystemAudioDevice.controlOutputID() {
+            volumeListener = nil
+            muteListener = nil
+            volumeListener = try? SystemAudioDevice.addOutputControlListener(
+                deviceID: control,
+                selector: kAudioDevicePropertyVolumeScalar
+            ) { [weak self] in self?.syncFromControl(control) }
+            muteListener = try? SystemAudioDevice.addOutputControlListener(
+                deviceID: control,
+                selector: kAudioDevicePropertyMute
+            ) { [weak self] in self?.syncFromControl(control) }
+        }
+
+        NSLog("[SnapClickAudio] audio forwarding restarted successfully after display change")
     }
 
     func setGain(_ gain: Float32) {
@@ -207,8 +334,8 @@ final class SoftwareVolumeController: ObservableObject {
     }
 
     @available(macOS 14.2, *)
-    private func start(physicalDevice requestedPhysical: AudioDeviceID? = nil) throws {
-        guard let control = try waitForControlOutput() else {
+    private func start(physicalDevice requestedPhysical: AudioDeviceID? = nil) async throws {
+        guard let control = try await waitForControlOutput() else {
             throw SoftwareVolumeError.controlDeviceUnavailable
         }
         let physical: AudioDeviceID
@@ -225,12 +352,14 @@ final class SoftwareVolumeController: ObservableObject {
         savedPhysicalOutput = physical
         defaults.set(try SystemAudioDevice.uid(for: physical), forKey: physicalUIDKey)
         usesSoftwareGain = true
+        isChangingDefaultOutput = true
+        defer { isChangingDefaultOutput = false }
+        // 先把默认输出切到虚拟设备，再启动转发，避免转发信号与原始信号
+        // 在物理设备上短暂叠加。
+        try SystemAudioDevice.setDefaultOutput(control)
         try startForwarding(to: physical)
         outputName = (try? SystemAudioDevice.name(for: physical)) ?? ""
         installListeners(control: control)
-        isChangingDefaultOutput = true
-        try SystemAudioDevice.setDefaultOutput(control)
-        isChangingDefaultOutput = false
     }
 
     private func installListeners(control: AudioDeviceID) {
@@ -290,8 +419,15 @@ final class SoftwareVolumeController: ObservableObject {
         deviceListListener = nil
         volumeListener = nil
         muteListener = nil
-        forwarder?.stop()
+        isChangingDefaultOutput = true
+        defer { isChangingDefaultOutput = false }
+        restorePhysicalHardwareVolumeIfNeeded()
+        try SystemAudioDevice.setDefaultOutput(physical)
+        let oldForwarder = forwarder
         forwarder = nil
+        Task.detached(priority: .userInitiated) {
+            oldForwarder?.stop()
+        }
         savedPhysicalOutput = physical
         defaults.set(try SystemAudioDevice.uid(for: physical), forKey: physicalUIDKey)
         outputName = (try? SystemAudioDevice.name(for: physical)) ?? ""
@@ -320,6 +456,7 @@ final class SoftwareVolumeController: ObservableObject {
         defaultOutputListener = nil
         volumeListener = nil
         muteListener = nil
+        restorePhysicalHardwareVolumeIfNeeded()
         forwarder?.stop()
         forwarder = nil
         savedPhysicalOutput = nil
@@ -335,23 +472,25 @@ final class SoftwareVolumeController: ObservableObject {
     private func resumeRecoveredPhysicalOutput(_ physical: AudioDeviceID) {
         guard #available(macOS 14.2, *), state == .recovering else { return }
         state = .starting
-        do {
-            guard let control = try waitForControlOutput() else {
-                throw SoftwareVolumeError.controlDeviceUnavailable
+        Task { @MainActor in
+            do {
+                guard let control = try await waitForControlOutput() else {
+                    throw SoftwareVolumeError.controlDeviceUnavailable
+                }
+                savedPhysicalOutput = physical
+                isChangingDefaultOutput = true
+                try SystemAudioDevice.setDefaultOutput(control)
+                try startForwarding(to: physical)
+                usesSoftwareGain = true
+                outputName = (try? SystemAudioDevice.name(for: physical)) ?? ""
+                installListeners(control: control)
+                isChangingDefaultOutput = false
+                state = .active
+            } catch {
+                isChangingDefaultOutput = false
+                restoreAndStop()
+                state = .failed(error.localizedDescription)
             }
-            savedPhysicalOutput = physical
-            try startForwarding(to: physical)
-            usesSoftwareGain = true
-            outputName = (try? SystemAudioDevice.name(for: physical)) ?? ""
-            installListeners(control: control)
-            isChangingDefaultOutput = true
-            try SystemAudioDevice.setDefaultOutput(control)
-            isChangingDefaultOutput = false
-            state = .active
-        } catch {
-            isChangingDefaultOutput = false
-            restoreAndStop()
-            state = .failed(error.localizedDescription)
         }
     }
 
@@ -363,7 +502,55 @@ final class SoftwareVolumeController: ObservableObject {
             effectiveOutputGain(volume: gain, amplificationLevel: amplificationLevel)
         )
         forwarder = replacement
+        maximizePhysicalHardwareVolume(physical)
     }
+
+    /// 物理设备自身的硬件音量会和 tap 增益叠加。接管期间把它推到最大，
+    /// 让“50% 放大档”精确对应系统 100% 响度，而不是被硬件音量二次衰减。
+    private func maximizePhysicalHardwareVolume(_ physical: AudioDeviceID) {
+        guard let uid = try? SystemAudioDevice.uid(for: physical) else { return }
+        if savedPhysicalVolumeUID == uid, savedPhysicalVolume != nil { return }
+        restorePhysicalHardwareVolumeIfNeeded()
+
+        guard let volume = try? SystemAudioDevice.outputVolume(for: physical) else { return }
+        let muted = try? SystemAudioDevice.outputMuted(for: physical)
+        savedPhysicalVolume = volume
+        savedPhysicalMuted = muted
+        savedPhysicalVolumeUID = uid
+        defaults.set(volume, forKey: hardwareVolumeKey)
+        if let muted { defaults.set(muted, forKey: hardwareMutedKey) }
+        defaults.set(uid, forKey: hardwareVolumeUIDKey)
+
+        try? SystemAudioDevice.setOutputMuted(false, for: physical)
+        try? SystemAudioDevice.setOutputVolume(1, for: physical)
+        NSLog("[SnapClickAudio] normalized hardware volume %@: %.3f -> 1.000",
+              uid, Double(volume))
+    }
+
+    private func restorePhysicalHardwareVolumeIfNeeded() {
+        let uid = savedPhysicalVolumeUID ?? defaults.string(forKey: hardwareVolumeUIDKey)
+        let volume = savedPhysicalVolume
+            ?? (defaults.object(forKey: hardwareVolumeKey) as? NSNumber)?.floatValue
+        let muted = savedPhysicalMuted
+            ?? (defaults.object(forKey: hardwareMutedKey) as? NSNumber)?.boolValue
+
+        if let uid, let volume,
+           let device = (try? SystemAudioDevice.deviceID(uid: uid)) ?? nil {
+            try? SystemAudioDevice.setOutputVolume(volume, for: device)
+            if let muted {
+                try? SystemAudioDevice.setOutputMuted(muted, for: device)
+            }
+            NSLog("[SnapClickAudio] restored hardware volume %@ -> %.3f", uid, Double(volume))
+        }
+
+        savedPhysicalVolume = nil
+        savedPhysicalMuted = nil
+        savedPhysicalVolumeUID = nil
+        defaults.removeObject(forKey: hardwareVolumeKey)
+        defaults.removeObject(forKey: hardwareMutedKey)
+        defaults.removeObject(forKey: hardwareVolumeUIDKey)
+    }
+
 
     private func fallbackPhysicalOutput() throws -> AudioDeviceID {
         let outputs = try SystemAudioDevice.physicalOutputDeviceIDs()
@@ -400,17 +587,34 @@ final class SoftwareVolumeController: ObservableObject {
         return try SystemAudioDevice.physicalOutputDeviceIDs().first
     }
 
-    private func recoverStrandedControlOutput() {
-        guard let control = try? SystemAudioDevice.controlOutputID(),
-              (try? SystemAudioDevice.defaultOutputID()) == control,
-              let physical = try? savedPhysicalDevice() else { return }
-        try? SystemAudioDevice.setDefaultOutput(physical)
+    private func recoverStrandedControlOutput() async {
+        guard let control = try? SystemAudioDevice.controlOutputID() else { return }
+        for attempt in 0..<Self.launchRetryDelays.count {
+            guard (try? SystemAudioDevice.defaultOutputID()) == control,
+                  let physical = try? savedPhysicalDevice() else { return }
+            if attempt > 0 {
+                try? await Task.sleep(
+                    nanoseconds: Self.launchRetryDelays[attempt] * 1_000_000_000
+                )
+                guard !Task.isCancelled else { return }
+            }
+            try? SystemAudioDevice.setDefaultOutput(physical)
+            if (try? SystemAudioDevice.defaultOutputID()) != control {
+                NSLog("[SnapClickAudio] restored physical output: %@", (try? SystemAudioDevice.name(for: physical)) ?? "unknown")
+                return
+            }
+        }
+        NSLog("[SnapClickAudio] failed to restore physical output from stranded control output")
     }
 
-    private func waitForControlOutput() throws -> AudioDeviceID? {
+    private func waitForControlOutput() async throws -> AudioDeviceID? {
         for _ in 0..<40 {
             if let device = try SystemAudioDevice.controlOutputID() { return device }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            do {
+                try await Task.sleep(nanoseconds: 100_000_000)
+            } catch {
+                return nil
+            }
         }
         return nil
     }

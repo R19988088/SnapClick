@@ -34,6 +34,45 @@ APP_PATH="${1:-}"
 DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-HQ6YY6QF8H}"
 CODE_SIGN_IDENTITY="${CODE_SIGN_IDENTITY:-Apple Development: esc_g@hotmail.com (72LZ3ELC38)}"
 CODE_SIGN_STYLE="${CODE_SIGN_STYLE:-Manual}"
+EXPECTED_TEAM_ID="${EXPECTED_TEAM_ID:-HQ6YY6QF8H}"
+
+verify_bundle_identity() {
+  local bundle="$1"
+  local label="$2"
+  local team_id
+  team_id=$(codesign -dv --verbose=4 "$bundle" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+  if [ "$team_id" != "$EXPECTED_TEAM_ID" ]; then
+    echo "ERROR: $label TeamIdentifier is '${team_id:-missing}', expected '$EXPECTED_TEAM_ID'" >&2
+    exit 1
+  fi
+  codesign --verify --deep --strict "$bundle"
+}
+
+verify_universal_binary() {
+  local binary="$1"
+  local label="$2"
+  local archs
+  archs=$(lipo -archs "$binary")
+  case " $archs " in *" arm64 "*) ;; *) echo "ERROR: $label is missing arm64" >&2; exit 1 ;; esac
+  case " $archs " in *" x86_64 "*) ;; *) echo "ERROR: $label is missing x86_64" >&2; exit 1 ;; esac
+}
+
+# Keep only the newest $2 (default 3) "$1.backup-*" entries.
+prune_backups() {
+  local target="$1" keep="${2:-3}" old
+  while IFS= read -r old; do
+    [ -n "$old" ] && rm -rf "$old"
+  done < <(ls -1dt "$target".backup-* 2>/dev/null | tail -n +$((keep + 1)) || true)
+}
+
+# If $1 exists, move it to a timestamped $1.backup-*, then prune old backups.
+backup_and_prune() {
+  local target="$1" keep="${2:-3}"
+  if [ -e "$target" ]; then
+    mv "$target" "$target.backup-$(date +%Y%m%d-%H%M%S)"
+  fi
+  prune_backups "$target" "$keep"
+}
 
 mkdir -p "$BUILD_DIR" "$DIST_DIR"
 
@@ -65,6 +104,17 @@ if [ ! -x "$AUDIO_DRIVER" ]; then
   echo "ERROR: app is missing the bundled SnapClick audio driver: $AUDIO_DRIVER" >&2
   exit 1
 fi
+FINDER_EXTENSION="$APP_PATH/Contents/PlugIns/FinderExtension.appex"
+if [ ! -d "$FINDER_EXTENSION" ]; then
+  echo "ERROR: app is missing FinderExtension.appex" >&2
+  exit 1
+fi
+verify_bundle_identity "$APP_PATH" "SnapClick.app"
+verify_bundle_identity "$FINDER_EXTENSION" "FinderExtension.appex"
+verify_bundle_identity "$APP_PATH/Contents/Resources/SnapClickAudio.driver" "SnapClickAudio.driver"
+verify_universal_binary "$APP_PATH/Contents/MacOS/SnapClick" "SnapClick"
+verify_universal_binary "$FINDER_EXTENSION/Contents/MacOS/FinderExtension" "FinderExtension"
+verify_universal_binary "$AUDIO_DRIVER" "SnapClickAudio"
 echo "==> Using app: $APP_PATH"
 
 # 3. Prepare staging directory
@@ -137,8 +187,11 @@ hdiutil detach "$DEVICE" >/dev/null 2>&1 || hdiutil detach "$MOUNT_DIR" >/dev/nu
 sleep 1
 
 OUT_DMG="$DIST_DIR/$DMG_NAME"
-rm -f "$OUT_DMG"
-hdiutil convert "$TMP_DMG" -format UDZO -imagekey zlib-level=9 -o "$OUT_DMG"
+backup_and_prune "$OUT_DMG" 3
+hdiutil convert "$TMP_DMG" -format ULMO -o "$OUT_DMG"
 rm -f "$TMP_DMG"
+
+# Keep manual dist app backups bounded too (SnapClick.app.backup-*).
+prune_backups "$DIST_DIR/$APP_NAME.app" 3
 
 echo "==> Done: $OUT_DMG"

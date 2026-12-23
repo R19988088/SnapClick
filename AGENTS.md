@@ -34,6 +34,8 @@
 - Software volume uses a signed output-only HAL control driver plus the macOS 14.2+ Core Audio Process Tap API. It must never publish an input stream or change the default input device.
 - GitHub Actions downloadable DMGs are installable artifacts, so they must import a real signing certificate from `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, and `KEYCHAIN_PASSWORD` secrets, verify `TeamIdentifier=HQ6YY6QF8H`, and only then upload the DMG.
 - Do not use an Actions artifact DMG for permission testing if the workflow built the app with `CODE_SIGNING_ALLOWED=NO`; that produces a different unsigned/ad-hoc identity. After changing Actions packaging, download the uploaded artifact, run `hdiutil verify`, mount it, and verify the bundled app with `codesign -dv --verbose=4` before calling the downloadable version fixed.
+- Signing identity is a release contract, not a build convenience: every installable or permission-testable app, including one restored from backup, must use `PRODUCT_BUNDLE_IDENTIFIER=com.snapclick.app`, `TeamIdentifier=HQ6YY6QF8H`, and the Apple Development certificate `Apple Development: esc_g@hotmail.com (72LZ3ELC38)` when a distribution certificate is unavailable. Never replace `/Applications/SnapClick.app` with an unsigned, ad-hoc, or old-team build; preserve the existing signed app as a named backup before replacement.
+- Never reset TCC permissions automatically at launch or as part of backup restoration. Permission resets are allowed only from an explicit user action in the settings UI.
 
 ## Screenshot Contracts
 - Area selection keeps the previous dimmed overlay outside the selected region.

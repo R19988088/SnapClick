@@ -30,6 +30,19 @@ rg -q 'SCAudioRingBufferWrite' "$controller"
 rg -q 'SCAudioRingBufferRead' "$controller"
 rg -q 'SCAudioRingBufferGetGain' "$controller"
 rg -q 'flags\.pointee\.remove\(\.unitRenderAction_OutputIsSilence\)' "$controller"
+start_output_body=$(sed -n '/private func startOutput(/,/^    }/p' "$controller")
+if ! rg -q 'kAudioUnitProperty_StreamFormat' <<<"$start_output_body"; then
+    echo "physical output must configure the tap stream format on a HAL AudioUnit" >&2
+    exit 1
+fi
+if ! rg -q 'AudioOutputUnitStart' <<<"$start_output_body"; then
+    echo "physical output must start the format-converting HAL AudioUnit" >&2
+    exit 1
+fi
+if rg -q '_ = format|AudioDeviceCreateIOProcIDWithBlock' <<<"$start_output_body"; then
+    echo "physical output must use the tap format through HAL sample-rate conversion" >&2
+    exit 1
+fi
 rg -q 'atomic_' "$ring_source"
 rg -q 'memset' "$ring_source"
 xcrun clang -std=c11 "$ring_source" scripts/test_audio_ring_buffer.c -o /tmp/test_audio_ring_buffer
@@ -48,7 +61,8 @@ rg -Uq '(?s)updateForwarderGain.*effectiveOutputGain\(volume: gain, amplificatio
 rg -Uq '(?s)func setGain\(_ gain: Float32\).*min\(max\(gain, 0\), 2\)' "$controller"
 rg -q 'limitedAudioSample\(samples\[index\], gain: gain\)' "$controller"
 rg -q 'retryLaunchEnablement' "$controller"
-rg -Uq '(?s)prepareForLaunch\(\).*Task.*retryLaunchEnablement' "$controller"
+rg -Uq '(?s)func prepareForLaunch\(\) async.*await recoverStrandedControlOutput\(\).*await retryLaunchEnablement\(\)' "$controller"
+rg -Uq '(?s)recoverStrandedControlOutput\(\) async.*launchRetryDelays.*Task\.sleep.*SystemAudioDevice\.setDefaultOutput.*defaultOutputID' "$controller"
 rg -Uq '(?s)retryLaunchEnablement\(\).*for attempt in 0\.\.<.*Task\.sleep.*install\(\).*state == \.active' "$controller"
 rg -Uq '(?s)retryLaunchEnablement\(\).*defaults\.bool\(forKey: enabledKey\)' "$controller"
 rg -q 'deactivateForSelectedOutput' "$controller"
@@ -63,6 +77,9 @@ if rg -q 'defaultOutputListener = nil' <<<"$deactivate_body"; then
 fi
 rg -Uq '(?s)restartForCurrentOutput.*case \.disabled, \.failed.*current == control.*install\(\)' "$controller"
 rg -q 'installDefaultOutputListener' "$controller"
+rg -q 'maximizePhysicalHardwareVolume' "$controller"
+rg -q 'restorePhysicalHardwareVolumeIfNeeded' "$controller"
+rg -q 'setOutputVolume\(1, for: physical\)' "$controller"
 rg -Uq '(?s)catch.*shouldRetryAutomaticRecovery.*restoreAndStop\(\).*shouldRetryAutomaticRecovery.*installDefaultOutputListener\(\).*state = \.failed' "$controller"
 false_writes=$(rg -c 'defaults\.set\(false, forKey: enabledKey\)' "$controller")
 if [[ "$false_writes" -ne 2 ]]; then
@@ -79,7 +96,12 @@ rg -q 'handleDeviceListChange' "$controller"
 rg -q 'beginPhysicalOutputRecovery' "$controller"
 rg -q 'resumeRecoveredPhysicalOutput' "$controller"
 rg -Uq '(?s)beginPhysicalOutputRecovery.*state = \.recovering.*forwarder\?\.stop\(\).*SystemAudioDevice\.setDefaultOutput' "$controller"
-rg -Uq '(?s)resumeRecoveredPhysicalOutput.*startForwarding.*SystemAudioDevice\.setDefaultOutput\(control\).*state = \.active' "$controller"
+rg -Uq '(?s)resumeRecoveredPhysicalOutput.*SystemAudioDevice\.setDefaultOutput\(control\).*startForwarding.*state = \.active' "$controller"
 rg -Uq '(?s)beginPhysicalOutputRecovery.*defaults\.bool\(forKey: enabledKey\)' "$controller"
+if rg -q 'try\? await restartForwardingAfterDisplayChange' "$controller"; then
+    echo "display recovery must not swallow forwarding restart failures" >&2
+    exit 1
+fi
+rg -Uq '(?s)restartForwardingAfterDisplayChange.*catch.*beginPhysicalOutputRecovery' "$controller"
 
 echo "software volume controller contract passed"

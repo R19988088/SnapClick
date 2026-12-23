@@ -17,22 +17,29 @@ final class ScreenCornerOverlayController {
         let radius = CGFloat(AppSettings.shared.screenCornerRadius)
         guard radius > 0 else { return }
 
-        windows = NSScreen.screens.map { screen in
-            let window = NSWindow(
-                contentRect: screen.frame,
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false
-            )
-            window.backgroundColor = .clear
-            window.isOpaque = false
-            window.ignoresMouseEvents = true
-            window.level = .screenSaver
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-            window.sharingType = .none
-            window.contentView = ScreenCornerOverlayView(frame: NSRect(origin: .zero, size: screen.frame.size), radius: radius)
-            window.orderFrontRegardless()
-            return window
+        windows = NSScreen.screens.flatMap { screen in
+            zip(OverlayCorner.allCases, Self.cornerRects(screenFrame: screen.frame, radius: radius)).map { corner, rect in
+                let window = NSWindow(
+                    contentRect: rect,
+                    styleMask: [.borderless],
+                    backing: .buffered,
+                    defer: false
+                )
+                window.backgroundColor = .clear
+                window.isOpaque = false
+                window.hasShadow = false
+                window.ignoresMouseEvents = true
+                window.level = .screenSaver
+                window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+                window.sharingType = .none
+                window.contentView = ScreenCornerOverlayView(
+                    frame: NSRect(origin: .zero, size: rect.size),
+                    radius: radius,
+                    corner: corner
+                )
+                window.orderFrontRegardless()
+                return window
+            }
         }
     }
 
@@ -52,11 +59,20 @@ final class ScreenCornerOverlayController {
     }
 }
 
+private enum OverlayCorner: CaseIterable {
+    case bottomLeft
+    case bottomRight
+    case topLeft
+    case topRight
+}
+
 private final class ScreenCornerOverlayView: NSView {
     private let radius: CGFloat
+    private let corner: OverlayCorner
 
-    init(frame: NSRect, radius: CGFloat) {
+    init(frame: NSRect, radius: CGFloat, corner: OverlayCorner) {
         self.radius = radius
+        self.corner = corner
         super.init(frame: frame)
         wantsLayer = true
         layer = makeLayer()
@@ -77,7 +93,13 @@ private final class ScreenCornerOverlayView: NSView {
         shape.frame = bounds
         let path = CGMutablePath()
         path.addRect(bounds)
-        path.addRoundedRect(in: bounds, cornerWidth: radius, cornerHeight: radius)
+        let circleOrigin = switch corner {
+        case .bottomLeft: CGPoint(x: 0, y: 0)
+        case .bottomRight: CGPoint(x: -radius, y: 0)
+        case .topLeft: CGPoint(x: 0, y: -radius)
+        case .topRight: CGPoint(x: -radius, y: -radius)
+        }
+        path.addEllipse(in: CGRect(origin: circleOrigin, size: CGSize(width: radius * 2, height: radius * 2)))
         shape.path = path
         shape.fillRule = .evenOdd
         shape.fillColor = NSColor.black.cgColor

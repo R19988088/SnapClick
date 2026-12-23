@@ -32,7 +32,7 @@ struct AnnotationStabilizerConfiguration: Equatable {
     var pressureCurve: AnnotationPressureCurve
 
     init(
-        coordinateWindow: Int = 10,
+        coordinateWindow: Int = 8,
         pressureWindow: Int = 5,
         maximumPressure: CGFloat,
         deadZone: CGFloat,
@@ -47,8 +47,8 @@ struct AnnotationStabilizerConfiguration: Equatable {
 
     var clamped: AnnotationStabilizerConfiguration {
         var value = self
-        value.coordinateWindow = max(1, min(coordinateWindow, 16))
-        value.pressureWindow = max(1, min(pressureWindow, 16))
+        value.coordinateWindow = max(1, min(coordinateWindow, 8))
+        value.pressureWindow = max(1, min(pressureWindow, 8))
         value.maximumPressure = max(0.001, min(maximumPressure, 1))
         value.deadZone = max(0, min(deadZone, max(0, value.maximumPressure - 1 / 65535)))
         return value
@@ -96,8 +96,8 @@ struct AnnotationInputSamples {
     }
 }
 
-private struct AnnotationFilter16 {
-    private var history = Array(repeating: 0, count: 16)
+private struct AnnotationFilter8 {
+    private var history = Array(repeating: 0, count: 8)
     private var index = 0
     private var count = 0
 
@@ -109,15 +109,15 @@ private struct AnnotationFilter16 {
     mutating func apply(_ input: Int, window: Int) -> Int {
         var sum = input
         var used = 1
-        let previousCount = min(max(1, min(window, 16)) - 1, count)
+        let previousCount = min(max(1, min(window, 8)) - 1, count)
         for offset in 0..<previousCount {
-            sum += history[(index - offset - 1 + 16) & 15]
+            sum += history[(index - offset - 1 + 8) & 7]
             used += 1
         }
         let output = (sum + used - 1) / used
         history[index] = input
-        index = (index + 1) & 15
-        count = min(count + 1, 16)
+        index = (index + 1) & 7
+        count = min(count + 1, 8)
         return output
     }
 }
@@ -129,105 +129,11 @@ private struct AnnotationCurveNode {
     var sample: AnnotationInputSample
 }
 
-private struct AnnotationCurvePoint {
-    var x: Int
-    var y: Int
-}
-
-private struct AnnotationCurveState {
-    private var a: AnnotationCurveNode
-    private var b: AnnotationCurveNode
-    private var c: AnnotationCurveNode
-    private var outgoingControl: AnnotationCurvePoint
-
-    init(first: AnnotationCurveNode) {
-        a = first
-        b = first
-        c = first
-        outgoingControl = AnnotationCurvePoint(x: first.x, y: first.y)
-    }
-
-    mutating func append(_ next: AnnotationCurveNode) -> AnnotationInputSamples {
-        let firstControl = outgoingControl
-        a = b
-        b = c
-        c = next
-        let handles = Self.handles(previous: a, center: b, next: c)
-        outgoingControl = handles.outgoing
-        var result = AnnotationInputSamples()
-        for step in 1...4 {
-            let x = Self.cubic(a.x, firstControl.x, handles.incoming.x, b.x, step: step)
-            let y = Self.cubic(a.y, firstControl.y, handles.incoming.y, b.y, step: step)
-            let pressure = a.pressure + (b.pressure - a.pressure) * step / 4
-            let t = Double(step) * 0.25
-            result.append(AnnotationInputSample(
-                point: CGPoint(x: CGFloat(x) / 256, y: CGFloat(y) / 256),
-                pressure: CGFloat(pressure) / 65535,
-                timestamp: a.sample.timestamp + (b.sample.timestamp - a.sample.timestamp) * t
-            ))
-        }
-        return result
-    }
-
-    private static func cubic(_ p0: Int, _ p1: Int, _ p2: Int, _ p3: Int, step: Int) -> Int {
-        let t = Double(step) * 0.25
-        let inverse = 1 - t
-        return Int(
-            Double(p0) * inverse * inverse * inverse
-                + 3 * Double(p1) * t * inverse * inverse
-                + 3 * Double(p2) * t * t * inverse
-                + Double(p3) * t * t * t
-        )
-    }
-
-    private static func handles(
-        previous: AnnotationCurveNode,
-        center: AnnotationCurveNode,
-        next: AnnotationCurveNode
-    ) -> (incoming: AnnotationCurvePoint, outgoing: AnnotationCurvePoint) {
-        let previousLength = hypot(Double(previous.x - center.x), Double(previous.y - center.y))
-        let nextLength = hypot(Double(next.x - center.x), Double(next.y - center.y))
-        let centerPoint = AnnotationCurvePoint(x: center.x, y: center.y)
-        guard previousLength > 0, nextLength > 0 else { return (centerPoint, centerPoint) }
-
-        let tangentX: Double
-        let tangentY: Double
-        let incomingScale: Double
-        let outgoingScale: Double
-        if previousLength <= nextLength {
-            let matchedX = Double(center.x) + Double(next.x - center.x) * previousLength / nextLength
-            let matchedY = Double(center.y) + Double(next.y - center.y) * previousLength / nextLength
-            tangentX = matchedX - Double(previous.x)
-            tangentY = matchedY - Double(previous.y)
-            incomingScale = 0.2
-            outgoingScale = 0.2 * nextLength / previousLength
-        } else {
-            let matchedX = Double(center.x) + Double(previous.x - center.x) * nextLength / previousLength
-            let matchedY = Double(center.y) + Double(previous.y - center.y) * nextLength / previousLength
-            tangentX = Double(next.x) - matchedX
-            tangentY = Double(next.y) - matchedY
-            incomingScale = 0.2 * previousLength / nextLength
-            outgoingScale = 0.2
-        }
-        return (
-            AnnotationCurvePoint(
-                x: Int(Double(center.x) - tangentX * incomingScale),
-                y: Int(Double(center.y) - tangentY * incomingScale)
-            ),
-            AnnotationCurvePoint(
-                x: Int(Double(center.x) + tangentX * outgoingScale),
-                y: Int(Double(center.y) + tangentY * outgoingScale)
-            )
-        )
-    }
-}
-
 struct AnnotationInputStabilizer {
     private var configuration: AnnotationStabilizerConfiguration?
-    private var xFilter = AnnotationFilter16()
-    private var yFilter = AnnotationFilter16()
-    private var pressureFilter = AnnotationFilter16()
-    private var curveState: AnnotationCurveState?
+    private var xFilter = AnnotationFilter8()
+    private var yFilter = AnnotationFilter8()
+    private var pressureFilter = AnnotationFilter8()
     private var lastRawSample: AnnotationInputSample?
     private var lastEmittedNode: AnnotationCurveNode?
 
@@ -240,45 +146,24 @@ struct AnnotationInputStabilizer {
         lastRawSample = sample
         let node = filteredNode(sample)
         lastEmittedNode = node
-        if self.configuration!.coordinateWindow > 1 {
-            curveState = AnnotationCurveState(first: node)
-        }
         var result = AnnotationInputSamples()
         result.append(node.sample)
         return result
     }
 
     mutating func append(_ sample: AnnotationInputSample) -> AnnotationInputSamples {
-        guard let configuration else { return AnnotationInputSamples() }
+        guard configuration != nil else { return AnnotationInputSamples() }
         lastRawSample = sample
         let node = filteredNode(sample)
-        guard configuration.coordinateWindow > 1 else {
-            lastEmittedNode = node
-            var result = AnnotationInputSamples()
-            result.append(node.sample)
-            return result
+        if let lastEmittedNode,
+           node.x == lastEmittedNode.x,
+           node.y == lastEmittedNode.y,
+           node.pressure == lastEmittedNode.pressure {
+            return AnnotationInputSamples()
         }
-        guard var curveState else { return AnnotationInputSamples() }
-        let candidates = curveState.append(node)
-        self.curveState = curveState
+        lastEmittedNode = node
         var result = AnnotationInputSamples()
-        for index in 0..<candidates.count {
-            let candidate = candidates[index]
-            let candidateNode = AnnotationCurveNode(
-                x: Int((candidate.point.x * 256).rounded()),
-                y: Int((candidate.point.y * 256).rounded()),
-                pressure: Int((candidate.pressure * 65535).rounded()),
-                sample: candidate
-            )
-            if let lastEmittedNode,
-               candidateNode.x == lastEmittedNode.x,
-               candidateNode.y == lastEmittedNode.y,
-               candidateNode.pressure == lastEmittedNode.pressure {
-                continue
-            }
-            result.append(candidate)
-            lastEmittedNode = candidateNode
-        }
+        result.append(node.sample)
         return result
     }
 
@@ -300,7 +185,6 @@ struct AnnotationInputStabilizer {
         xFilter.clear()
         yFilter.clear()
         pressureFilter.clear()
-        curveState = nil
         lastRawSample = nil
         lastEmittedNode = nil
     }

@@ -19,6 +19,12 @@ enum IconCache {
     private static let directoryIconsKey = "cachedFavoriteDirIcons" // value: {path: base64}
     private static let fileTypeIconsKey  = "cachedFileTypeIcons"     // value: {ext: base64}
     private static let devToolPathsKey   = "cachedDevToolPaths"      // value: {bundleID: appPath}
+    private static let formatVersionKey  = "cachedIconFormatVersion"
+    private static let formatVersion     = "2-64px"
+
+    static var isCurrent: Bool {
+        AppGroup.defaults.string(forKey: formatVersionKey) == formatVersion
+    }
 
     // MARK: - 公共接口（主 App 侧写入）
 
@@ -70,6 +76,7 @@ enum IconCache {
         if let data = try? JSONSerialization.data(withJSONObject: typeIconMap) {
             store.set(data, forKey: fileTypeIconsKey)
         }
+        store.set(formatVersion, forKey: formatVersionKey)
     }
 
     // MARK: - 公共接口（FinderExtension 侧读取）
@@ -112,13 +119,7 @@ enum IconCache {
     /// 将指定路径的图标序列化为 PNG Data 的 Base64
     private static func pngBase64(forFile path: String) -> String? {
         let icon = NSWorkspace.shared.icon(forFile: path)
-        icon.size = NSSize(width: 64, height: 64)
-        guard let tiff = icon.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else {
-            return nil
-        }
-        return png.base64EncodedString()
+        return renderedPNGBase64(icon)
     }
 
     /// 将指定扩展名的系统图标序列化为 PNG Data 的 Base64
@@ -129,12 +130,29 @@ enum IconCache {
         } else {
             icon = NSWorkspace.shared.icon(forFileType: ext)
         }
-        icon.size = NSSize(width: 64, height: 64)
-        guard let tiff = icon.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else {
-            return nil
-        }
-        return png.base64EncodedString()
+        return renderedPNGBase64(icon)
+    }
+
+    private static func renderedPNGBase64(_ icon: NSImage) -> String? {
+        let pixelSize = 64
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelSize,
+            pixelsHigh: pixelSize,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return nil }
+        bitmap.size = NSSize(width: pixelSize, height: pixelSize)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        NSGraphicsContext.current?.imageInterpolation = .high
+        icon.draw(in: NSRect(x: 0, y: 0, width: pixelSize, height: pixelSize))
+        return bitmap.representation(using: .png, properties: [:])?.base64EncodedString()
     }
 }

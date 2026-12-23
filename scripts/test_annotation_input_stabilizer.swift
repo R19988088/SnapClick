@@ -8,7 +8,7 @@ enum AnnotationInputStabilizerTest {
         checkPressureCalibrationOrder()
         checkAnalyticPressureCurve()
         checkCausalPressureFilterWarmup()
-        checkCoordinateCurveStreaming()
+        checkCoordinateStreamingWithoutLookahead()
         checkFinishAndCancel()
         print("AnnotationInputStabilizer tests passed")
     }
@@ -22,7 +22,7 @@ enum AnnotationInputStabilizerTest {
             maximumPressure: 1,
             deadZone: 0.06
         )
-        expect(configuration.coordinateWindow == 10, "coordinate window must use the documented value 10")
+        expect(configuration.coordinateWindow == 8, "coordinate window must match the reference Filter8")
         expect(configuration.pressureWindow == 5, "pressure window must use the documented value 5")
         expect(close(configuration.deadZone, 0.06), "default dead zone must remain 6 percent")
         expect(configuration.pressureCurve == .standard, "default pressure response must use the standard analytic curve")
@@ -104,13 +104,13 @@ enum AnnotationInputStabilizerTest {
         let first = stabilizer.begin(sample(0, pressure: 0.25), configuration: configuration)
         expect(first.count == 1 && close(first[0].pressure, 0.25), "first pressure sample must emit immediately")
         let second = stabilizer.append(sample(1, pressure: 0.75))
-        expect(second.count == 1 && close(second[0].pressure, 0.5), "Filter16 warmup must average only available raw samples")
+        expect(second.count == 1 && close(second[0].pressure, 0.5), "Filter8 warmup must average only available raw samples")
     }
 
-    private static func checkCoordinateCurveStreaming() {
+    private static func checkCoordinateStreamingWithoutLookahead() {
         var stabilizer = AnnotationInputStabilizer()
         let configuration = AnnotationStabilizerConfiguration(
-            coordinateWindow: 10,
+            coordinateWindow: 8,
             pressureWindow: 1,
             maximumPressure: 1,
             deadZone: 0,
@@ -118,10 +118,10 @@ enum AnnotationInputStabilizerTest {
         )
         let first = stabilizer.begin(sample(0, pressure: 1), configuration: configuration)
         expect(first.count == 1 && first[0].point.x == 0, "stroke start must emit immediately")
-        expect(stabilizer.append(sample(4, pressure: 1)).count == 0, "curve warmup must not duplicate the start point")
-        let curve = stabilizer.append(sample(8, pressure: 1))
-        expect(curve.count == 4, "each ready curve segment must emit four samples")
-        expect(curve[3].point.x == 2, "coordinate Filter16 must retain raw-history averaging")
+        let second = stabilizer.append(sample(4, pressure: 1))
+        expect(second.count == 1 && second[0].point.x == 2, "second sample must stream without lookahead")
+        let third = stabilizer.append(sample(8, pressure: 1))
+        expect(third.count == 1 && third[0].point.x == 4, "Filter8 must emit the current filtered sample")
     }
 
     private static func checkFinishAndCancel() {

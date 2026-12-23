@@ -28,6 +28,9 @@ rg -q 'AudioDeviceCreateIOProcIDWithBlock' "$controller"
 rg -q 'Build SnapClick Audio Driver' "$project"
 rg -q 'SnapClickAudio\.driver' "$project"
 rg -q 'Contents/Resources/SnapClickAudio\.driver/Contents/MacOS/SnapClickAudio' scripts/build_dmg.sh
+rg -q 'EXPECTED_TEAM_ID' scripts/build_dmg.sh
+rg -q 'verify_bundle_identity.*SnapClickAudio\.driver' scripts/build_dmg.sh
+rg -q 'verify_universal_binary.*SnapClickAudio' scripts/build_dmg.sh
 rg -q '/Library/Audio/Plug-Ins/HAL/SnapClickAudio\.driver' "$controller"
 rg -q 'com\.snapclick\.audio\.driver' "$controller"
 

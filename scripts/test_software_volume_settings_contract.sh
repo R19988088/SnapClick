@@ -25,7 +25,7 @@ rg -q '启用' "$ui"
 rg -q '停用' "$ui"
 rg -q 'controller\.isEnabled' "$ui"
 rg -Uq '(?s)if audioController\.isEnabled.*audioController\.disable\(\).*else.*audioController\.install\(\)' "$ui"
-other_body=$(sed -n '/private struct OtherSettingsView/,/private struct InputMethodRestartRow/p' "$ui")
+other_body=$(sed -n '/private struct OtherSettingsView/,/private struct SoftwareVolumeRow/p' "$ui" | sed '$d')
 if rg -q 'SoftwareVolumeRow' <<<"$other_body"; then
     echo "audio compatibility settings must live in the audio category" >&2
     exit 1
